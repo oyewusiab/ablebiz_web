@@ -9,6 +9,7 @@ import {
   Sparkles,
   ArrowRight,
 } from "lucide-react";
+import { Seo } from "../components/Seo";
 import { supabase } from "../lib/supabaseClient";
 
 export function ClientFeedbackPage() {
@@ -71,7 +72,13 @@ export function ClientFeedbackPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-12 px-4 sm:px-6 lg:px-8">
+    <>
+      <Seo
+        title="Client Feedback Survey | ABLEBIZ"
+        description="Share your client service experience with ABLEBIZ Business Services Limited."
+        robots="noindex, nofollow"
+      />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-xl mx-auto">
         {/* Header */}
         <div className="text-center mb-8">
@@ -309,5 +316,6 @@ export function ClientFeedbackPage() {
         </div>
       </div>
     </div>
+    </>
   );
 }

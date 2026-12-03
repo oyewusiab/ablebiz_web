@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import { Seo } from "../components/Seo";
+import { buildBreadcrumbSchema } from "../lib/seo/structuredData";
 import { PageHero } from "../components/PageHero";
 import { Container } from "../components/ui/Container";
 import { Card, CardBody } from "../components/ui/Card";
@@ -248,7 +249,8 @@ export function ReferralsPage() {
   const currentCode = client?.referralCode || refPartnerCode || dashCode;
   const referralLink = useMemo(() => {
     if (!currentCode) return "";
-    return `${window.location.origin}/?ref=${encodeURIComponent(currentCode)}`;
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://www.ablebiz.com.ng";
+    return `${origin}/?ref=${encodeURIComponent(currentCode)}`;
   }, [currentCode]);
 
   const whatsappShareLink = useMemo(() => {
@@ -282,9 +284,15 @@ export function ReferralsPage() {
   return (
     <>
       <Seo
-        title="Refer & Earn Program | ABLEBIZ"
-        description="Refer friends, clients, and colleagues to ABLEBIZ. Earn points, free business consultations, and filing discounts through our permanent Refer & Earn partner programme."
+        title="Refer & Earn Partner Program | ABLEBIZ"
+        description="Refer friends, clients, and colleagues to ABLEBIZ Business Services Limited. Earn points, consultations, and discounts through our partner program."
         path="/refer-and-earn"
+        schemas={[
+          buildBreadcrumbSchema([
+            { name: "Home", path: "/" },
+            { name: "Refer & Earn", path: "/refer-and-earn" },
+          ]),
+        ]}
       />
 
       <PageHero

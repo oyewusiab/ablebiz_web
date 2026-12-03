@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { Seo } from "../components/Seo";
+import { buildBreadcrumbSchema } from "../lib/seo/structuredData";
 import { PageHero } from "../components/PageHero";
 import { Container } from "../components/ui/Container";
 import { Card, CardBody } from "../components/ui/Card";
@@ -37,14 +38,20 @@ export function BlogIndexPage() {
   return (
     <>
       <Seo
-        title="Blog / Resources"
-        description="Business registration guides, CAC updates, startup tips, compliance and NGO registration resources for Nigerians — built to educate and help you take action with ABLEBIZ." 
+        title="Business Registration & Compliance Blog | ABLEBIZ"
+        description="Practical Nigerian business registration guides, CAC updates, compliance checklists, and NGO setup resources from ABLEBIZ Business Services Limited."
         path="/blog"
+        schemas={[
+          buildBreadcrumbSchema([
+            { name: "Home", path: "/" },
+            { name: "Blog", path: "/blog" },
+          ]),
+        ]}
       />
 
       <PageHero
-        title="Blog / Resources"
-        subtitle="Practical guides that educate, rank on Google, and help you take action — built for Nigerian founders."
+        title="Blog & Business Resources"
+        subtitle="Practical guides on CAC business registration, statutory compliance, and company setup for Nigerian entrepreneurs."
         badge="Guides • CAC Updates • Compliance"
       />
 

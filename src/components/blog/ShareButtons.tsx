@@ -29,7 +29,10 @@ function IconButton({
 }
 
 export function ShareButtons({ title }: { title: string }) {
-  const url = useMemo(() => window.location.href, []);
+  const url = useMemo(
+    () => (typeof window !== "undefined" ? window.location.href : "https://www.ablebiz.com.ng/blog"),
+    []
+  );
   const [copied, setCopied] = useState(false);
 
   const share = async () => {

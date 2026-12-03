@@ -4,6 +4,10 @@ import { Link, useParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Seo } from "../components/Seo";
+import {
+  buildBlogPostingSchema,
+  buildBreadcrumbSchema,
+} from "../lib/seo/structuredData";
 import { Container } from "../components/ui/Container";
 import { Card, CardBody } from "../components/ui/Card";
 import { ButtonLink } from "../components/ui/Button";
@@ -34,26 +38,33 @@ export function BlogPostPage() {
 
   if (!post) {
     return (
-      <Container className="py-20">
-        <Card>
-          <CardBody>
-            <div className="text-lg font-extrabold text-[color:var(--ablebiz-primary)]">
-              Post not found
-            </div>
-            <p className="mt-2 text-sm text-slate-700">
-              The post you’re looking for doesn’t exist.
-            </p>
-            <div className="mt-4">
-              <Link
-                to="/blog"
-                className="text-sm font-semibold text-[color:var(--ablebiz-accent)] underline"
-              >
-                Back to Blog
-              </Link>
-            </div>
-          </CardBody>
-        </Card>
-      </Container>
+      <>
+        <Seo
+          title="Post Not Found"
+          description="The requested article could not be found on ABLEBIZ Business Services Limited."
+          robots="noindex, nofollow"
+        />
+        <Container className="py-20">
+          <Card>
+            <CardBody>
+              <h1 className="text-lg font-extrabold text-[color:var(--ablebiz-primary)]">
+                Post not found
+              </h1>
+              <p className="mt-2 text-sm text-slate-700">
+                The post you’re looking for doesn’t exist.
+              </p>
+              <div className="mt-4">
+                <Link
+                  to="/blog"
+                  className="text-sm font-semibold text-[color:var(--ablebiz-accent)] underline"
+                >
+                  Back to Blog
+                </Link>
+              </div>
+            </CardBody>
+          </Card>
+        </Container>
+      </>
     );
   }
 
@@ -64,7 +75,22 @@ export function BlogPostPage() {
 
   return (
     <>
-      <Seo title={post.title} description={post.excerpt} path={`/blog/${post.slug}`} />
+      <Seo
+        title={post.title}
+        description={post.excerpt}
+        path={`/blog/${post.slug}`}
+        ogType="article"
+        ogImage={post.featuredImage}
+        publishedTime={post.dateISO}
+        schemas={[
+          buildBlogPostingSchema(post),
+          buildBreadcrumbSchema([
+            { name: "Home", path: "/" },
+            { name: "Blog", path: "/blog" },
+            { name: post.title, path: `/blog/${post.slug}` },
+          ]),
+        ]}
+      />
 
       <section>
         <Container className="py-10">
@@ -100,6 +126,9 @@ export function BlogPostPage() {
                   <img
                     src={post.featuredImage}
                     alt={post.title}
+                    width={1408}
+                    height={768}
+                    decoding="async"
                     className="h-full w-full object-cover"
                     loading="eager"
                   />

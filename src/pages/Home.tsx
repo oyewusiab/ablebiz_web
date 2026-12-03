@@ -1,6 +1,12 @@
 import { ArrowRight, Calendar, CheckCircle2, Gift, MessageCircle, Sparkles, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Seo } from "../components/Seo";
+import {
+  buildLocalBusinessSchema,
+  buildOrganizationSchema,
+  buildWebSiteSchema,
+} from "../lib/seo/structuredData";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 import { PageHero } from "../components/PageHero";
 import { Container } from "../components/ui/Container";
 import { Button, ButtonLink } from "../components/ui/Button";
@@ -28,20 +34,26 @@ export function HomePage() {
   return (
     <>
       <Seo
-        title="ABLEBIZ Business Services Limited | Building Businesses, Revealing Possibilities."
-        description="ABLEBIZ Business Services Limited — trusted CAC business registration, company incorporation, NGOs, annual returns, SCUML registration, bookkeeping & business support, and web & graphic design in Abeokuta and across Nigeria."
+        title="CAC Business Registration & Compliance Services in Nigeria | ABLEBIZ"
+        description="CAC Business Name & Company Registration, NGOs, SCUML, Annual Returns, Bookkeeping & Web Design across Nigeria. Physical office in Abeokuta."
         path="/"
+        ogImage="/images/hero-illustration.png"
+        schemas={[
+          buildOrganizationSchema(),
+          buildWebSiteSchema(),
+          buildLocalBusinessSchema(),
+        ]}
         keywords={[
           "ABLEBIZ Business Services Limited",
-          "CAC business registration Abeokuta",
+          "CAC business registration Nigeria",
           "register business in Nigeria",
           "company registration Nigeria",
           "CAC annual returns filing",
           "SCUML registration Nigeria",
-          "TIN regularization Abeokuta",
           "NGO registration Nigeria",
           "bookkeeping and business support Nigeria",
-          "web development and graphic design Abeokuta",
+          "web development and graphic design Nigeria",
+          "CAC agent in Abeokuta",
         ]}
       />
 
@@ -82,6 +94,10 @@ export function HomePage() {
                 <img
                   src="/images/hero-illustration.png"
                   alt="ABLEBIZ Business Services Limited helps Nigerian entrepreneurs register and grow their businesses"
+                  width={800}
+                  height={800}
+                  fetchPriority="high"
+                  decoding="async"
                   className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
                   loading="eager"
                 />
@@ -216,6 +232,12 @@ export function HomePage() {
                         )}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={() =>
+                          trackAnalyticsEvent("whatsapp_click", {
+                            service_name: s.title,
+                            cta_location: "home_service_card",
+                          })
+                        }
                         className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                       >
                         <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />

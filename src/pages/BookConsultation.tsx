@@ -12,6 +12,9 @@ import {
   ShieldCheck,
   MessageSquare,
 } from "lucide-react";
+import { Seo } from "../components/Seo";
+import { buildBreadcrumbSchema } from "../lib/seo/structuredData";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 import { supabase } from "../lib/supabaseClient";
 import { generateAppointmentReferenceCode, minutesToTimeString, timeStringToMinutes } from "../lib/scheduling/schedulingService";
 import { MeetingLocationType } from "../lib/scheduling/types";
@@ -114,6 +117,10 @@ export function BookConsultationPage() {
         ...bookingData,
         typeName: typeObj?.name,
       });
+      trackAnalyticsEvent("booking_complete", {
+        service_name: typeObj?.name || selectedType,
+        meeting_location: meetingLocation,
+      });
     } catch (err: any) {
       console.warn("Client booking notice:", err);
       // Fallback display if table not yet migrated
@@ -167,7 +174,19 @@ export function BookConsultationPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-12 px-4 sm:px-6 lg:px-8">
+    <>
+      <Seo
+        title="Book a Business Consultation | ABLEBIZ"
+        description="Schedule an online or in-person consultation with ABLEBIZ for CAC business registration, company incorporation, NGOs, SCUML, or annual returns."
+        path="/book-consultation"
+        schemas={[
+          buildBreadcrumbSchema([
+            { name: "Home", path: "/" },
+            { name: "Book Consultation", path: "/book-consultation" },
+          ]),
+        ]}
+      />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-2xl mx-auto">
         {/* Header Branding */}
         <div className="text-center mb-8">
@@ -489,5 +508,6 @@ export function BookConsultationPage() {
         )}
       </div>
     </div>
+    </>
   );
 }
