@@ -1,12 +1,37 @@
-import type { SpinRewardType } from '../content/gamification'
+import type { SpinRewardOption, SpinRewardType } from '../content/gamification'
 import { supabase, supabaseEnabled } from './supabaseClient'
 
 export type SpinRpcResult = {
   lead_id: string
   referral_code: string
   reward_type: SpinRewardType
+  reward_title?: string
   reward_code: string
   note?: string
+}
+
+export async function fetchActiveSpinRewardConfigs(): Promise<SpinRewardOption[] | null> {
+  if (!supabaseEnabled || !supabase) return null
+  try {
+    const { data, error } = await supabase
+      .from('spin_reward_configs')
+      .select('type, title, short, weight')
+      .eq('is_active', true)
+      .order('sort_order', { ascending: true })
+
+    if (error || !Array.isArray(data) || data.length === 0) {
+      return null
+    }
+
+    return data.map((row: any) => ({
+      type: row.type as SpinRewardType,
+      title: String(row.title || 'Reward'),
+      short: String(row.short || ''),
+      weight: Number(row.weight || 0),
+    }))
+  } catch {
+    return null
+  }
 }
 
 export type ConsultationRpcResult = {

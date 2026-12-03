@@ -1,7 +1,6 @@
 export const site = {
-  name: "ABLEBIZ Business Services",
-  tagline:
-    "ABLEBIZ helps you formalize your business, handle the paperwork and stay on track.",
+  name: "ABLEBIZ Business Services Limited",
+  tagline: "Building Businesses, Revealing Possibilities.",
   awardBadge: "Reliable Business Registration & Compliance Support",
   phone: "08160486023",
   phoneDisplay: "0816 048 6023",

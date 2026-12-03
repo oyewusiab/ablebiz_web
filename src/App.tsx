@@ -10,7 +10,6 @@ import { BlogIndexPage } from "./pages/BlogIndex";
 import { BlogPostPage } from "./pages/BlogPost";
 import { NotFoundPage } from "./pages/NotFound";
 import { ReferralsPage } from "./pages/Referrals";
-import { OfficeOpeningPromoPage } from "./pages/OfficeOpeningPromo";
 
 import { useReferralUrl } from "./referrals/useReferralUrl";
 import { Analytics } from "@vercel/analytics/react";
@@ -80,7 +79,7 @@ export default function App() {
               <Route index element={<HomePage />} />
               <Route path="/about" element={<AboutPage />} />
               <Route path="/services" element={<ServicesPage />} />
-              <Route path="/office-opening-promo" element={<OfficeOpeningPromoPage />} />
+              <Route path="/office-opening-promo" element={<Navigate to="/services" replace />} />
               <Route path="/pricing" element={<Navigate to="/services" replace />} />
             <Route path="/testimonials" element={<TestimonialsPage />} />
             <Route path="/contact" element={<ContactPage />} />

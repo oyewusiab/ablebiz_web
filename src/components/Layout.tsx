@@ -4,7 +4,7 @@ import { Footer } from "./Footer";
 import { Header } from "./Header";
 import { WhatsAppFloatingButton } from "./WhatsAppFloatingButton";
 import { WhatsAppHelpWidget } from "./WhatsAppHelpWidget";
-import { CampaignPromoModal } from "./CampaignPromoModal";
+import { SpinLauncherButton } from "./SpinLauncherButton";
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -23,9 +23,9 @@ export function Layout() {
         <Outlet />
       </main>
       <Footer />
+      <SpinLauncherButton />
       <WhatsAppHelpWidget />
       <WhatsAppFloatingButton />
-      <CampaignPromoModal />
     </div>
   );
 }

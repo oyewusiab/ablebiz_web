@@ -14,7 +14,7 @@ export type Service = {
   whatHappensNext?: string[];
   bullets?: string[];
   timeline?: string;
-  icon: "file" | "users" | "shield" | "briefcase" | "badge" | "building";
+  icon: "file" | "users" | "shield" | "briefcase" | "badge" | "building" | "globe";
   faqs?: FaqItem[];
   whatsappMessage?: string;
 };
@@ -272,6 +272,61 @@ export const services: Service[] = [
       {
         q: "Do you support clients outside Abeokuta?",
         a: "Yes. We work with clients across Nigeria digitally. Documents and consultations are coordinated seamlessly through WhatsApp, phone, and email.",
+      },
+    ],
+  },
+  {
+    id: "web-graphic-design",
+    title: "Web Development & Graphic Design",
+    short: "Modern business websites, brand identity design, and marketing visuals.",
+    description:
+      "Position your newly registered or growing business professionally online and offline. We design responsive business websites, corporate logos, letterheads, company profiles, flyers, and social media graphics tailored to build customer trust and drive enquiries.",
+    whoItIsFor: [
+      "Newly registered businesses establishing a credible brand identity from day one",
+      "SMEs and service providers needing a clean, mobile-friendly business website",
+      "Organizations refreshing logos, business cards, letterheads, and corporate profiles",
+      "Founders looking for consistent marketing graphics and pitch visuals",
+    ],
+    whatYouNeed: [
+      "Overview of your business, target audience, and key services or products",
+      "Existing logo or brand colours (if available; we can also design from scratch)",
+      "Preferred website pages, contact details, or campaign messaging",
+      "Sample references or style preferences you admire",
+    ],
+    howWeHelp: [
+      "Design professional logos, brand kits, letterheads, and corporate profiles",
+      "Build fast, responsive websites integrated with WhatsApp and enquiry forms",
+      "Create print-ready and digital promotional designs for business growth",
+      "Provide ongoing guidance on domains, hosting, and brand consistency",
+    ],
+    whatHappensNext: [
+      "1. Share your brand goals, website needs, or design brief with our team",
+      "2. We provide a clear scope, deliverable list, timeline, and transparent quote",
+      "3. We create initial concepts and refine them based on your feedback",
+      "4. We launch your website or deliver print-ready and web-ready design files",
+    ],
+    bullets: [
+      "Responsive business & corporate websites",
+      "Logo design & complete brand identity kits",
+      "Company profiles, letterheads & business cards",
+      "Social media & marketing graphic design",
+    ],
+    timeline: "Typically 2–10 working days (depending on project scope)",
+    icon: "globe",
+    whatsappMessage:
+      "Hello ABLEBIZ, I would like to inquire about Web Development & Graphic Design.\n\nService: Web Development & Graphic Design\n\nPlease let me know the requirements, timeline, and next steps.",
+    faqs: [
+      {
+        q: "Can you design our logo and build our website right after CAC registration?",
+        a: "Yes. Many clients combine their Business Name or Company registration with a logo, letterhead, company profile, and business website so they launch fully ready for clients and corporate contracts.",
+      },
+      {
+        q: "Are your websites mobile-friendly and connected to WhatsApp?",
+        a: "Yes. Every business website we build is responsive across phones, tablets, and desktops, with fast loading, SEO fundamentals, and direct WhatsApp/enquiry form integration.",
+      },
+      {
+        q: "What file formats do I receive for graphic design projects?",
+        a: "You receive high-resolution print-ready and digital-ready formats (PNG, JPG, PDF, and editable source files where included in your package).",
       },
     ],
   },

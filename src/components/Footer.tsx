@@ -34,8 +34,8 @@ export function Footer() {
               Quick Links
             </div>
             <div className="grid gap-2 text-sm">
-              <Link className="text-amber-400 font-semibold no-underline transition hover:text-amber-300" to="/office-opening-promo">
-                Office Opening Promo (Up to 30% Off)
+              <Link className="text-slate-400 no-underline transition hover:text-amber-400" to="/about">
+                About ABLEBIZ
               </Link>
               <Link className="text-slate-400 no-underline transition hover:text-amber-400" to="/services">
                 Services
@@ -44,7 +44,10 @@ export function Footer() {
                 Blog / Resources
               </Link>
               <Link className="text-slate-400 no-underline transition hover:text-amber-400" to="/refer-and-earn">
-                Refer & Earn (Up to ₦35,000)
+                Refer & Earn
+              </Link>
+              <Link className="text-slate-400 no-underline transition hover:text-amber-400" to="/book-consultation">
+                Book a Consultation
               </Link>
               <Link className="text-slate-400 no-underline transition hover:text-amber-400" to="/contact">
                 Contact Us

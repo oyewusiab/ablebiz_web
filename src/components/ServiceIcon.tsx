@@ -3,6 +3,7 @@ import {
   Briefcase,
   Building2,
   FileText,
+  Globe,
   ShieldCheck,
   Users,
 } from "lucide-react";
@@ -26,7 +27,9 @@ export function ServiceIcon({
             ? Briefcase
             : icon === "building"
               ? Building2
-              : BadgeCheck;
+              : icon === "globe"
+                ? Globe
+                : BadgeCheck;
 
   return <Icon className={className} />;
 }

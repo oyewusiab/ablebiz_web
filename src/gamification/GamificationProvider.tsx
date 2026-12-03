@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -7,161 +8,97 @@ import {
   type PropsWithChildren,
 } from "react";
 import { useLocation } from "react-router-dom";
+import { type SpinRewardOption } from "../content/gamification";
+import { useSiteConfig } from "../referrals/siteConfig";
+import { fetchActiveSpinRewardConfigs } from "../lib/supabaseApi";
+import { invalidateCampaignCache } from "../lib/campaignEngine";
 import { SpinAndWinModal } from "./SpinAndWinModal";
-import {
-  fetchAuthoritativeCampaignBundle,
-  getApprovedCampaignBaseline,
-  APPROVED_CAMPAIGN_SERVICES,
-  APPROVED_REFERRAL_MILESTONES,
-  type CampaignPublicBundle,
-} from "../lib/campaignEngine";
 
 type OpenSource =
-  | "auto_timer"
-  | "get_started"
+  | "homepage_section"
+  | "services_banner"
+  | "floating_launcher"
   | "pricing_cta"
-  | "contact_exit_intent"
   | "manual";
 
 type GamificationContextValue = {
   openSpin: (source?: OpenSource) => void;
   closeSpin: () => void;
   isSpinOpen: boolean;
-  isSpinPaused: boolean;
-  campaignBundle: CampaignPublicBundle;
+  activeRewards: SpinRewardOption[];
   refreshCampaignBundle: () => Promise<void>;
 };
 
 const GamificationContext = createContext<GamificationContextValue | null>(null);
 
-const SESSION = {
-  prompted: "ablebiz_spin_prompted",
-} as const;
-
 export function GamificationProvider({ children }: PropsWithChildren) {
   const location = useLocation();
+  const { spinRewards } = useSiteConfig();
   const [isSpinOpen, setIsSpinOpen] = useState(false);
   const [openSource, setOpenSource] = useState<OpenSource>("manual");
-  const [campaignBundle, setCampaignBundle] = useState<CampaignPublicBundle>(() => ({
-    campaign: getApprovedCampaignBaseline(new Date()),
-    services: APPROVED_CAMPAIGN_SERVICES,
-    milestones: APPROVED_REFERRAL_MILESTONES,
-    serverTimeUtc: new Date().toISOString(),
-    source: "policy_baseline",
-  }));
-
-  const refreshCampaignBundle = async () => {
-    try {
-      const bundle = await fetchAuthoritativeCampaignBundle(true);
-      setCampaignBundle(bundle);
-    } catch {
-      // Retain authoritative baseline if network error occurs
-    }
-  };
+  const [liveRewards, setLiveRewards] = useState<SpinRewardOption[] | null>(null);
 
   useEffect(() => {
-    let active = true;
-    fetchAuthoritativeCampaignBundle()
-      .then((bundle) => {
-        if (active) setCampaignBundle(bundle);
+    let mounted = true;
+    fetchActiveSpinRewardConfigs()
+      .then((rows) => {
+        if (mounted && rows && rows.length > 0) {
+          setLiveRewards(rows);
+        }
       })
       .catch(() => {
-        // Retain baseline
+        // Keep approved fallback display labels if offline
       });
     return () => {
-      active = false;
+      mounted = false;
     };
   }, []);
 
-  // Spin & Win is strictly paused during the Office Opening Campaign period or when configured
-  const isSpinPaused =
-    Boolean(campaignBundle.campaign.spin_and_win_paused) ||
-    campaignBundle.campaign.configured_status === "active" ||
-    campaignBundle.campaign.configured_status === "scheduled" ||
-    campaignBundle.campaign.effective_status === "active" ||
-    campaignBundle.campaign.effective_status === "scheduled" ||
-    (new Date() >= new Date("2026-11-05T00:00:00+01:00") &&
-      new Date() <= new Date("2026-11-20T23:59:59+01:00"));
-
-  const openSpin = (source: OpenSource = "manual") => {
-    if (isSpinPaused) {
+  // Close modal if user navigates into the Admin Suite
+  useEffect(() => {
+    if (location.pathname.startsWith("/admin")) {
       setIsSpinOpen(false);
-      return;
     }
+  }, [location.pathname]);
+
+  const activeRewards = useMemo(
+    () => (liveRewards && liveRewards.length > 0 ? liveRewards : spinRewards),
+    [liveRewards, spinRewards]
+  );
+
+  const openSpin = useCallback((source: OpenSource = "manual") => {
     setOpenSource(source);
     setIsSpinOpen(true);
-    try {
-      sessionStorage.setItem(SESSION.prompted, "1");
-    } catch {
-      // ignore
-    }
-  };
+  }, []);
 
-  const closeSpin = () => setIsSpinOpen(false);
+  const closeSpin = useCallback(() => {
+    setIsSpinOpen(false);
+  }, []);
 
-  // Auto timer trigger (disabled whenever Spin & Win is paused during campaign)
-  useEffect(() => {
-    if (isSpinPaused) {
-      setIsSpinOpen(false);
-      return;
-    }
-
-    let already = false;
-    try {
-      already = sessionStorage.getItem(SESSION.prompted) === "1";
-    } catch {
-      already = false;
-    }
-    if (already) return;
-    if (location.pathname.startsWith("/admin")) return;
-    if (
-      location.pathname === "/contact" ||
-      location.pathname === "/office-opening-promo" ||
-      location.hash.includes("consultation")
-    ) {
-      return;
-    }
-
-    const t = window.setTimeout(() => {
-      if (isSpinPaused) return;
-      const currentPath = window.location.pathname;
-      const currentHash = window.location.hash;
-      if (
-        currentPath.startsWith("/admin") ||
-        currentPath === "/contact" ||
-        currentPath === "/office-opening-promo" ||
-        currentHash.includes("consultation")
-      ) {
-        return;
-      }
-      openSpin("auto_timer");
-    }, 20000);
-
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname, location.hash, isSpinPaused]);
+  const refreshCampaignBundle = useCallback(async () => {
+    invalidateCampaignCache();
+  }, []);
 
   const value = useMemo<GamificationContextValue>(
     () => ({
       openSpin,
       closeSpin,
       isSpinOpen,
-      isSpinPaused,
-      campaignBundle,
+      activeRewards,
       refreshCampaignBundle,
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isSpinOpen, isSpinPaused, campaignBundle]
+    [openSpin, closeSpin, isSpinOpen, activeRewards, refreshCampaignBundle]
   );
 
   return (
     <GamificationContext.Provider value={value}>
       {children}
-      {!isSpinPaused && (
+      {!location.pathname.startsWith("/admin") && (
         <SpinAndWinModal
           open={isSpinOpen}
           onClose={closeSpin}
           source={openSource}
+          rewards={activeRewards}
         />
       )}
     </GamificationContext.Provider>

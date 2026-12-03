@@ -1,5 +1,5 @@
 import { Mail, MapPin, MessageCircle, Phone, Send } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { Seo } from "../components/Seo";
 import { PageHero } from "../components/PageHero";
@@ -12,11 +12,21 @@ import { ConsultationForm } from "../components/ConsultationForm";
 
 export function ContactPage() {
   const { site } = useSiteConfig();
-  const { search } = useLocation();
+  const { search, hash } = useLocation();
   const defaultServiceId = useMemo(() => {
     const sp = new URLSearchParams(search);
     return sp.get("service") ?? undefined;
   }, [search]);
+
+  useEffect(() => {
+    if (!hash) return;
+    const rawId = hash.replace("#", "");
+    const targetId = rawId === "consultation" ? "consultation-form" : rawId;
+    const el = document.getElementById(targetId);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [hash]);
 
   const whatsapp = buildWhatsAppLink(
     "Hello ABLEBIZ, I would like to make an enquiry about business registration and compliance."
