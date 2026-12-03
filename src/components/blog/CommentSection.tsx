@@ -101,8 +101,8 @@ export function CommentSection({ slug }: { slug: string }) {
             </div>
 
             <p className="text-xs text-slate-600">
-              Comments are stored on your device (MVP demo). For production, we can
-              connect a real database.
+              Notes posted here are saved privately in your browser on this device. For direct
+              answers from our team, please chat with us on WhatsApp.
             </p>
           </form>
         </CardBody>

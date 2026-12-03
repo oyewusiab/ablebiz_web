@@ -53,7 +53,6 @@ export const blogPosts: BlogPost[] = [
     conclusionMd:
       "### Ready to register?\n\nIf you want a **fast and transparent** process with a **trusted CAC agent**, ABLEBIZ can help you register and grow safely.\n\n- **Timeline:** typically 3–10 working days (CAC dependent)\n- **Updates:** real-time progress updates\n\n**Start your registration today with ABLEBIZ.**",
     infographic: "business-registration-steps",
-    videoUrl: "https://www.youtube.com/embed/2O1V5U6bFzE",
   },
   {
     slug: "cac-registration-requirements-in-nigeria-2026",

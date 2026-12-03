@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { MessageCircle, X } from "lucide-react";
 import { buildWhatsAppLink } from "../content/site";
 import { cn } from "../utils/cn";
+import { useGamification } from "../gamification/GamificationProvider";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 
 const STORAGE_KEY = "ablebiz_wa_help_dismissed_until";
 
@@ -54,6 +56,7 @@ const TOPICS = [
 type TopicId = (typeof TOPICS)[number]["id"];
 
 export function WhatsAppHelpWidget({ className }: { className?: string }) {
+  const { isSpinOpen } = useGamification();
   const [visible, setVisible] = useState(false);
   const [open, setOpen] = useState(false);
   const [topic, setTopic] = useState<TopicId>("business_name");
@@ -76,10 +79,10 @@ export function WhatsAppHelpWidget({ className }: { className?: string }) {
 
   const link = useMemo(() => buildWhatsAppLink(message), [message]);
 
-  if (!visible) return null;
+  if (!visible || isSpinOpen) return null;
 
   return (
-    <div className={cn("fixed bottom-24 right-5 z-40", className)}>
+    <div className={cn("fixed bottom-20 right-4 z-40 max-w-[calc(100vw-2rem)] sm:bottom-24 sm:right-5", className)}>
       {!open ? (
         <div className="flex items-center gap-2 rounded-2xl bg-white px-3.5 py-2 shadow-lg ring-1 ring-slate-200">
           <button
@@ -163,6 +166,12 @@ export function WhatsAppHelpWidget({ className }: { className?: string }) {
               href={link}
               target="_blank"
               rel="noreferrer"
+              onClick={() =>
+                trackAnalyticsEvent("whatsapp_click", {
+                  service_name: topicObj.label,
+                  cta_location: "whatsapp_help_widget",
+                })
+              }
               className="inline-flex h-11 items-center justify-center rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 text-sm font-bold text-slate-950 ring-1 ring-amber-400/40 hover:from-amber-600 hover:to-amber-700 shadow-sm"
             >
               Open WhatsApp
