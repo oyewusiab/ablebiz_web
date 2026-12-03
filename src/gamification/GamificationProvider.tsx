@@ -1,5 +1,7 @@
 import {
   createContext,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -10,9 +12,10 @@ import {
 import { useLocation } from "react-router-dom";
 import { type SpinRewardOption } from "../content/gamification";
 import { useSiteConfig } from "../referrals/siteConfig";
-import { fetchActiveSpinRewardConfigs } from "../lib/supabaseApi";
-import { invalidateCampaignCache } from "../lib/campaignEngine";
-import { SpinAndWinModal } from "./SpinAndWinModal";
+
+const LazySpinAndWinModal = lazy(() =>
+  import("./SpinAndWinModal").then((m) => ({ default: m.SpinAndWinModal }))
+);
 
 type OpenSource =
   | "homepage_section"
@@ -39,18 +42,25 @@ export function GamificationProvider({ children }: PropsWithChildren) {
   const [liveRewards, setLiveRewards] = useState<SpinRewardOption[] | null>(null);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
     let mounted = true;
-    fetchActiveSpinRewardConfigs()
-      .then((rows) => {
-        if (mounted && rows && rows.length > 0) {
-          setLiveRewards(rows);
-        }
-      })
-      .catch(() => {
-        // Keep approved fallback display labels if offline
-      });
+    const loadRewards = () => {
+      import("../lib/supabaseApi")
+        .then(({ fetchActiveSpinRewardConfigs }) => fetchActiveSpinRewardConfigs())
+        .then((rows) => {
+          if (mounted && rows && rows.length > 0) {
+            setLiveRewards(rows);
+          }
+        })
+        .catch(() => {
+          // Keep approved fallback display labels if offline
+        });
+    };
+
+    const timer = window.setTimeout(loadRewards, 1500);
     return () => {
       mounted = false;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -76,7 +86,11 @@ export function GamificationProvider({ children }: PropsWithChildren) {
   }, []);
 
   const refreshCampaignBundle = useCallback(async () => {
-    invalidateCampaignCache();
+    const { fetchActiveSpinRewardConfigs } = await import("../lib/supabaseApi");
+    const rows = await fetchActiveSpinRewardConfigs();
+    if (rows && rows.length > 0) {
+      setLiveRewards(rows);
+    }
   }, []);
 
   const value = useMemo<GamificationContextValue>(
@@ -93,14 +107,16 @@ export function GamificationProvider({ children }: PropsWithChildren) {
   return (
     <GamificationContext.Provider value={value}>
       {children}
-      {!location.pathname.startsWith("/admin") && (
-        <SpinAndWinModal
-          open={isSpinOpen}
-          onClose={closeSpin}
-          source={openSource}
-          rewards={activeRewards}
-        />
-      )}
+      {isSpinOpen && !location.pathname.startsWith("/admin") ? (
+        <Suspense fallback={null}>
+          <LazySpinAndWinModal
+            open={isSpinOpen}
+            onClose={closeSpin}
+            source={openSource}
+            rewards={activeRewards}
+          />
+        </Suspense>
+      ) : null}
     </GamificationContext.Provider>
   );
 }

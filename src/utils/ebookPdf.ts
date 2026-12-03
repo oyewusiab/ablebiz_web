@@ -1,7 +1,7 @@
-import jsPDF from "jspdf";
 import { site } from "../content/site";
 
-export function downloadAblebizEbookPdf() {
+export async function downloadAblebizEbookPdf() {
+  const { default: jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
 

@@ -1,4 +1,3 @@
-import { jsPDF } from "jspdf";
 import type { Checklist } from "../content/checklists";
 import { site } from "../content/site";
 
@@ -11,7 +10,7 @@ function safeFilename(input: string) {
     .toLowerCase();
 }
 
-function addWrappedText(doc: jsPDF, text: string, x: number, y: number, maxWidth: number, lineHeight = 6) {
+function addWrappedText(doc: any, text: string, x: number, y: number, maxWidth: number, lineHeight = 6) {
   const lines = doc.splitTextToSize(text, maxWidth);
   lines.forEach((ln: string, idx: number) => {
     doc.text(ln, x, y + idx * lineHeight);
@@ -19,7 +18,8 @@ function addWrappedText(doc: jsPDF, text: string, x: number, y: number, maxWidth
   return y + lines.length * lineHeight;
 }
 
-export function downloadChecklistPdf(checklist: Checklist) {
+export async function downloadChecklistPdf(checklist: Checklist) {
+  const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
 

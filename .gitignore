@@ -1,6 +1,9 @@
 node_modules
 dist
+dist-public
+dist-suite
 dist-ssr
+.ssr-dist
 .test-dist
 *.local
 .env

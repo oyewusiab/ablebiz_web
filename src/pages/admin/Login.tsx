@@ -107,10 +107,8 @@ export function AdminLoginPage() {
     setForgotLoading(true);
 
     try {
-      const isLocal =
-        window.location.hostname === "localhost" ||
-        window.location.hostname === "127.0.0.1";
-      const redirectOrigin = isLocal ? window.location.origin : "https://www.ablebiz.com.ng";
+      const configuredSuiteOrigin = (import.meta.env?.VITE_SUITE_URL as string | undefined)?.replace(/\/+$/, "");
+      const redirectOrigin = configuredSuiteOrigin || window.location.origin;
       const redirectTo = `${redirectOrigin}/admin/reset-password`;
 
       const { error } = await supabase.auth.resetPasswordForEmail(

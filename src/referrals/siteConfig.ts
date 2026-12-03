@@ -3,7 +3,7 @@ import { site as siteDefault } from "../content/site";
 import { services as servicesDefault } from "../content/services";
 import { pricingTiers as pricingDefault } from "../content/pricing";
 import { load, save } from "../utils/storageHelpers";
-import { useBusinessProfile } from "../lib/businessProfileContext";
+import { useBusinessProfile } from "../lib/businessProfileContextBase";
 import { formatBusinessAddress, formatPhoneDisplay } from "../types/businessProfile";
 
 const KEYS = {
