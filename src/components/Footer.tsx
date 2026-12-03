@@ -4,6 +4,7 @@ import { useSiteConfig } from "../referrals/siteConfig";
 import { buildWhatsAppLink } from "../content/site";
 import { Container } from "./ui/Container";
 import { ButtonLink } from "./ui/Button";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 
 export function Footer() {
   const { site } = useSiteConfig();
@@ -19,7 +20,11 @@ export function Footer() {
             <Link to="/" className="inline-block">
               <img
                 src="/images/ablebiz-logo.png"
-                alt="ABLEBIZ"
+                alt="ABLEBIZ Business Services Limited"
+                width={512}
+                height={142}
+                loading="lazy"
+                decoding="async"
                 className="h-11 w-auto brightness-0 invert"
               />
             </Link>
@@ -60,7 +65,11 @@ export function Footer() {
               Contact & Support
             </div>
             <div className="space-y-2.5 text-sm text-slate-400">
-              <a className="flex items-center gap-2.5 no-underline transition hover:text-amber-400" href={`tel:${site.phone}`}>
+              <a
+                className="flex items-center gap-2.5 no-underline transition hover:text-amber-400"
+                href={`tel:${site.phone}`}
+                onClick={() => trackAnalyticsEvent("phone_click", { cta_location: "footer" })}
+              >
                 <Phone className="h-4 w-4 text-amber-400" />
                 {site.phoneDisplay}
               </a>
