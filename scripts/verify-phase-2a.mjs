@@ -50,12 +50,24 @@ check(
   leakedMarkers.length ? `Found: ${leakedMarkers.join(", ")}` : `${publicAssetFiles.length} asset chunks inspected`
 );
 
-// Verify dist-suite has strict Disallow: / and noindex
+// Verify dist-suite allows reading noindex (no Disallow: /), carries meta noindex & X-Robots-Tag config, and omits public sitemap/GSC
 const suiteRobots = fs.readFileSync(path.join(rootDir, "dist-suite", "robots.txt"), "utf8");
 const suiteHtml = fs.readFileSync(path.join(rootDir, "dist-suite", "index.html"), "utf8");
-check("dist-suite/robots.txt blocks crawling", suiteRobots.includes("Disallow: /"));
-check("dist-suite/index.html contains noindex, nofollow", suiteHtml.includes("noindex, nofollow"));
+const vercelSuite = JSON.parse(fs.readFileSync(path.join(rootDir, "vercel.suite.json"), "utf8"));
+const suiteHasXRobotsHeader = (vercelSuite.headers || []).some((h) =>
+  (h.headers || []).some(
+    (kv) => kv.key === "X-Robots-Tag" && kv.value === "noindex, nofollow, noarchive"
+  )
+);
+check(
+  "dist-suite/robots.txt allows crawler access to read noindex (no Disallow: / and no Sitemap)",
+  suiteRobots.includes("Allow: /") && !suiteRobots.includes("Disallow: /") && !suiteRobots.includes("Sitemap:")
+);
+check("dist-suite/index.html contains noindex, nofollow, noarchive", suiteHtml.includes("noindex, nofollow, noarchive"));
+check("dist-suite/index.html omits public GSC meta tag", !suiteHtml.includes("google-site-verification"));
+check("vercel.suite.json enforces X-Robots-Tag: noindex, nofollow, noarchive", suiteHasXRobotsHeader);
 check("dist-suite omits public sitemap.xml", !fs.existsSync(path.join(rootDir, "dist-suite", "sitemap.xml")));
+check("dist-suite omits public GSC verification file", !fs.existsSync(path.join(rootDir, "dist-suite", "google978906c2424bcb5d.html")));
 
 console.log("\n=== 2. PRERENDERED HTML, METADATA, CANONICAL & SCHEMA AUDIT (dist-public) ===");
 const indexableRoutes = [

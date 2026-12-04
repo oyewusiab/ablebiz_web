@@ -132,6 +132,15 @@ export function SuiteApp({ standalone = false }: { standalone?: boolean }) {
         <Route path="staff-performance" element={<Navigate to="/admin/reports/staff-performance" replace />} />
         <Route path="settings" element={<ProtectedRoute><AdminSettings /></ProtectedRoute>} />
       </Route>
+      {/* Unknown /admin/* routes pass through ProtectedRoute (unauthenticated -> /admin/login; staff -> /admin/dashboard) */}
+      <Route
+        path="*"
+        element={
+          <ProtectedRoute>
+            <Navigate to="/admin/dashboard" replace />
+          </ProtectedRoute>
+        }
+      />
     </>
   );
 

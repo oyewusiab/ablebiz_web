@@ -40,19 +40,21 @@ if (target === "public") {
     `<meta name="robots" content="noindex, nofollow, noarchive" />`,
   ].join("\n    ");
   html = html
+    .replace(/<meta\s+name="google-site-verification"[^>]*>\s*/i, "")
     .replace("<!--app-head-->", suiteHead)
     .replace("<!--app-html-->", "");
   fs.writeFileSync(indexHtmlPath, html, "utf8");
 
-  // Suite subdomain must not expose public sitemap or allow search indexing
+  // Allow crawlers to fetch HTTP headers & HTML meta so they obey X-Robots-Tag and meta noindex
+  // (do NOT use Disallow: / which can prevent search engines from reading noindex directives)
   fs.writeFileSync(
     path.join(rootDir, outDir, "robots.txt"),
-    "User-agent: *\nDisallow: /\n",
+    "User-agent: *\nAllow: /\n",
     "utf8"
   );
   const straySitemap = path.join(rootDir, outDir, "sitemap.xml");
   if (fs.existsSync(straySitemap)) fs.unlinkSync(straySitemap);
   const strayGsc = path.join(rootDir, outDir, "google978906c2424bcb5d.html");
   if (fs.existsSync(strayGsc)) fs.unlinkSync(strayGsc);
-  console.log(`[ABLEBIZ Build] Suite build prepared in ${outDir}/ (noindex + Disallow: /)`);
+  console.log(`[ABLEBIZ Build] Suite build prepared in ${outDir}/ (Allow: / so crawlers read X-Robots-Tag & meta noindex; sitemap & GSC removed)`);
 }
