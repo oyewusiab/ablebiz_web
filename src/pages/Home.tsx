@@ -80,7 +80,8 @@ export function HomePage() {
             <ButtonLink
               to={heroWhatsApp}
               external
-              className="h-13 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-base border-0 shadow-md transition-all inline-flex items-center gap-2"
+              aria-label="WhatsApp ABLEBIZ for business registration and support"
+              className="h-13 px-6 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-base border-0 shadow-md transition-all inline-flex items-center gap-2"
             >
               <MessageCircle className="h-5 w-5" />
               WhatsApp Us
@@ -134,6 +135,7 @@ export function HomePage() {
                 <ButtonLink
                   to={heroWhatsApp}
                   external
+                  aria-label="Chat with ABLEBIZ on WhatsApp for quick help"
                   className="h-12 px-6 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold border-0 shadow-md inline-flex items-center gap-2"
                 >
                   <MessageCircle className="h-4 w-4 text-slate-950" />
@@ -213,12 +215,14 @@ export function HomePage() {
                       <div className="flex items-center gap-3">
                         <Link
                           to={`/services#${s.id}`}
+                          aria-label={`Learn more about ${s.title}`}
                           className="text-xs font-bold text-[color:var(--ablebiz-primary)] hover:underline"
                         >
                           Learn More →
                         </Link>
                         <Link
                           to={`/services?service=${encodeURIComponent(s.id)}#consultation`}
+                          aria-label={`Request consultation for ${s.title}`}
                           className="text-xs font-bold text-slate-700 hover:text-slate-950"
                         >
                           Consultation
@@ -232,6 +236,7 @@ export function HomePage() {
                         )}
                         target="_blank"
                         rel="noreferrer"
+                        aria-label={`Inquire on WhatsApp about ${s.title}`}
                         onClick={() =>
                           trackAnalyticsEvent("whatsapp_click", {
                             service_name: s.title,
@@ -240,7 +245,7 @@ export function HomePage() {
                         }
                         className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                       >
-                        <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                        <MessageCircle className="h-3.5 w-3.5 text-emerald-700" />
                         WhatsApp
                       </a>
                     </div>
@@ -417,6 +422,7 @@ export function HomePage() {
               </div>
               <Link
                 to="/testimonials"
+                aria-label="View all client testimonials"
                 className="hidden text-sm font-semibold text-[color:var(--ablebiz-accent)] underline md:inline"
               >
                 View all

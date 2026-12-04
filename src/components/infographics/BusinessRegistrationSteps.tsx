@@ -78,7 +78,7 @@ export function BusinessRegistrationStepsInfographic() {
                     <div className="grid h-10 w-10 place-items-center rounded-xl bg-blue-50 ring-1 ring-blue-100">
                       <Icon className="h-5 w-5 text-[color:var(--ablebiz-cta)]" />
                     </div>
-                    <span className="text-xs font-black text-amber-600">
+                    <span className="text-xs font-black text-amber-800">
                       {s.step}
                     </span>
                   </div>

@@ -17,7 +17,11 @@ export function Footer() {
       <Container className="py-12">
         <div className="grid gap-10 md:grid-cols-3">
           <div className="space-y-4">
-            <Link to="/" className="inline-block">
+            <Link
+              to="/"
+              aria-label="ABLEBIZ Home"
+              className="inline-flex items-center rounded-xl bg-white px-3 py-1.5 shadow-sm ring-1 ring-white/15"
+            >
               <img
                 src="/images/ablebiz-logo.png"
                 alt="ABLEBIZ Business Services Limited"
@@ -25,7 +29,7 @@ export function Footer() {
                 height={142}
                 loading="lazy"
                 decoding="async"
-                className="h-11 w-auto brightness-0 invert"
+                className="h-10 w-auto object-contain"
               />
             </Link>
             <p className="text-sm text-slate-400 leading-relaxed">{site.tagline}</p>
@@ -87,6 +91,7 @@ export function Footer() {
               <ButtonLink
                 to={whatsapp}
                 external
+                aria-label="Chat with ABLEBIZ on WhatsApp from footer"
                 className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-bold border-0 shadow-sm"
               >
                 Chat on WhatsApp

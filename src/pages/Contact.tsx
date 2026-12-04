@@ -104,7 +104,7 @@ export function ContactPage() {
                 target="_blank"
                 rel="noreferrer"
                 onClick={() => trackAnalyticsEvent("whatsapp_click", { cta_location: "contact_card" })}
-                className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700"
+                className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-800"
               >
                 <MessageCircle className="h-4 w-4" /> Open WhatsApp Chat
               </a>

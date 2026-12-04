@@ -52,21 +52,22 @@ export function ButtonLink({
   size = "md",
   className,
   external,
+  "aria-label": ariaLabel,
 }: PropsWithChildren<
-  BaseProps & { to: string; external?: boolean; className?: string }
+  BaseProps & { to: string; external?: boolean; className?: string; "aria-label"?: string }
 >) {
   const cls = cn(styles(variant, size), className);
 
   if (external) {
     return (
-      <a className={cls} href={to} target="_blank" rel="noreferrer">
+      <a className={cls} href={to} target="_blank" rel="noreferrer" aria-label={ariaLabel}>
         {children}
       </a>
     );
   }
 
   return (
-    <Link className={cls} to={to}>
+    <Link className={cls} to={to} aria-label={ariaLabel}>
       {children}
     </Link>
   );
