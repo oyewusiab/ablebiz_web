@@ -2,12 +2,15 @@ import path from "path";
 import { fileURLToPath } from "url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const PRODUCTION_SUPABASE_REF = "ksjphkqxudtkduuhnyvn";
 const appTarget = process.env.VITE_APP_TARGET || "combined";
+const deployEnv = (process.env.VERCEL_ENV || process.env.VITE_DEPLOY_ENV || "development").toLowerCase();
+const allowProdFallback = deployEnv === "production";
 const outDir =
   appTarget === "public"
     ? "dist-public"
@@ -15,12 +18,44 @@ const outDir =
       ? "dist-suite"
       : "dist";
 
+function isProdSupabaseRef(urlVal: string, keyVal: string): boolean {
+  if (urlVal.toLowerCase().includes(PRODUCTION_SUPABASE_REF)) return true;
+  try {
+    const parts = keyVal.split(".");
+    if (parts.length === 3) {
+      const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+      if (typeof payload?.ref === "string" && payload.ref.toLowerCase() === PRODUCTION_SUPABASE_REF) {
+        return true;
+      }
+    }
+  } catch {
+    // non-JWT publishable key format
+  }
+  return false;
+}
+
 // https://vite.dev/config/
-export default defineConfig(({ isSsrBuild }) => ({
-  plugins: [react(), tailwindcss()],
-  define: {
+export default defineConfig(({ mode, isSsrBuild }) => {
+  const loaded = loadEnv(mode, process.cwd(), "VITE_");
+  const effectiveUrl = (process.env.VITE_SUPABASE_URL || loaded.VITE_SUPABASE_URL || "").trim();
+  const effectiveKey = (process.env.VITE_SUPABASE_ANON_KEY || loaded.VITE_SUPABASE_ANON_KEY || "").trim();
+  const stripProdCreds = !allowProdFallback && isProdSupabaseRef(effectiveUrl, effectiveKey);
+
+  const defineMap: Record<string, string> = {
     "import.meta.env.VITE_APP_TARGET": JSON.stringify(appTarget),
-  },
+    __ABLEBIZ_DEPLOY_ENV__: JSON.stringify(deployEnv),
+    __ABLEBIZ_ALLOW_PROD_FALLBACK__: JSON.stringify(allowProdFallback),
+  };
+
+  if (stripProdCreds) {
+    // Defense in depth: never bake Production Supabase credentials into Preview or non-production bundles
+    defineMap["import.meta.env.VITE_SUPABASE_URL"] = JSON.stringify("");
+    defineMap["import.meta.env.VITE_SUPABASE_ANON_KEY"] = JSON.stringify("");
+  }
+
+  return {
+  plugins: [react(), tailwindcss()],
+  define: defineMap,
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
@@ -65,4 +100,5 @@ export default defineConfig(({ isSsrBuild }) => ({
     // Bundle react-helmet-async in SSR build to avoid CJS/ESM interop quirks in Node
     noExternal: ["react-helmet-async"],
   },
-}));
+  };
+});

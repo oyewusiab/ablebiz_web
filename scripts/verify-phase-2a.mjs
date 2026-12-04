@@ -50,6 +50,20 @@ check(
   leakedMarkers.length ? `Found: ${leakedMarkers.join(", ")}` : `${publicAssetFiles.length} asset chunks inspected`
 );
 
+let prodFallbackLeaks = [];
+for (const f of publicAssetFiles) {
+  if (!f.endsWith(".js")) continue;
+  const content = fs.readFileSync(path.join(publicAssetsDir, f), "utf8");
+  if (content.includes("ksjphkqxudtkduuhnyvn.supabase.co")) {
+    prodFallbackLeaks.push(f);
+  }
+}
+check(
+  "Non-production dist-public strips Production Supabase fallback URL (fail-closed Preview isolation)",
+  prodFallbackLeaks.length === 0,
+  prodFallbackLeaks.length ? `Found in: ${prodFallbackLeaks.join(", ")}` : "0 production URL references in non-prod chunks"
+);
+
 // Verify dist-suite allows reading noindex (no Disallow: /), carries meta noindex & X-Robots-Tag config, and omits public sitemap/GSC
 const suiteRobots = fs.readFileSync(path.join(rootDir, "dist-suite", "robots.txt"), "utf8");
 const suiteHtml = fs.readFileSync(path.join(rootDir, "dist-suite", "index.html"), "utf8");
