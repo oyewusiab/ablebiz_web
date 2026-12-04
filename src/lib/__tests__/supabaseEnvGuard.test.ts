@@ -81,6 +81,7 @@ test("Preview build accepts valid isolated staging project with sb_publishable o
   assert.equal(resPublishable.enabled, true);
   assert.equal(resPublishable.mode, "staging");
   assert.equal(resPublishable.projectRef, "isolatedstagingref12");
+  assert.equal(resPublishable.keyFormat, "sb_publishable");
   assert.equal(resPublishable.error, null);
 
   const resJwt = resolveSupabaseConfig({
@@ -94,6 +95,43 @@ test("Preview build accepts valid isolated staging project with sb_publishable o
   assert.equal(resJwt.enabled, true);
   assert.equal(resJwt.mode, "staging");
   assert.equal(resJwt.projectRef, "isolatedstagingref12");
+  assert.equal(resJwt.keyFormat, "jwt_anon");
+});
+
+test("Preview build rejects privileged sb_secret_ and service_role JWT keys fail-closed", () => {
+  const resSecret = resolveSupabaseConfig({
+    deployEnv: "preview",
+    configuredUrl: "https://isolatedstagingref12.supabase.co",
+    configuredAnonKey: "sb_secret_example_privileged_key_1234567890",
+    allowProdFallback: false,
+  });
+  assert.equal(resSecret.enabled, false);
+  assert.equal(resSecret.mode, "blocked");
+  assert.match(resSecret.error || "", /Privileged secret\/service_role/i);
+
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ iss: "supabase", ref: "isolatedstagingref12", role: "service_role" })).toString("base64url");
+  const resServiceJwt = resolveSupabaseConfig({
+    deployEnv: "preview",
+    configuredUrl: "https://isolatedstagingref12.supabase.co",
+    configuredAnonKey: `${header}.${payload}.sig`,
+    allowProdFallback: false,
+  });
+  assert.equal(resServiceJwt.enabled, false);
+  assert.equal(resServiceJwt.mode, "blocked");
+  assert.match(resServiceJwt.error || "", /Privileged secret\/service_role/i);
+});
+
+test("Preview build rejects unrecognized malformed key strings fail-closed", () => {
+  const resBadKey = resolveSupabaseConfig({
+    deployEnv: "preview",
+    configuredUrl: "https://isolatedstagingref12.supabase.co",
+    configuredAnonKey: "not-a-valid-supabase-key",
+    allowProdFallback: false,
+  });
+  assert.equal(resBadKey.enabled, false);
+  assert.equal(resBadKey.mode, "blocked");
+  assert.match(resBadKey.error || "", /sb_publishable_ key or anon JWT/i);
 });
 
 test("Preview build rejects non-HTTPS or non-Supabase URLs", () => {

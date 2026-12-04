@@ -18,18 +18,20 @@ const outDir =
       ? "dist-suite"
       : "dist";
 
-function isProdSupabaseRef(urlVal: string, keyVal: string): boolean {
-  if (urlVal.toLowerCase().includes(PRODUCTION_SUPABASE_REF)) return true;
+function isForbiddenClientKeyOrProdRef(urlVal: string, keyVal: string, isProduction: boolean): boolean {
+  if (/^sb_secret_/i.test(keyVal)) return true;
+  if (!isProduction && urlVal.toLowerCase().includes(PRODUCTION_SUPABASE_REF)) return true;
   try {
     const parts = keyVal.split(".");
     if (parts.length === 3) {
       const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
-      if (typeof payload?.ref === "string" && payload.ref.toLowerCase() === PRODUCTION_SUPABASE_REF) {
+      if (payload?.role === "service_role" || payload?.role === "supabase_admin") return true;
+      if (!isProduction && typeof payload?.ref === "string" && payload.ref.toLowerCase() === PRODUCTION_SUPABASE_REF) {
         return true;
       }
     }
   } catch {
-    // non-JWT publishable key format
+    // non-JWT sb_publishable_ key format
   }
   return false;
 }
@@ -39,16 +41,21 @@ export default defineConfig(({ mode, isSsrBuild }) => {
   const loaded = loadEnv(mode, process.cwd(), "VITE_");
   const effectiveUrl = (process.env.VITE_SUPABASE_URL || loaded.VITE_SUPABASE_URL || "").trim();
   const effectiveKey = (process.env.VITE_SUPABASE_ANON_KEY || loaded.VITE_SUPABASE_ANON_KEY || "").trim();
-  const stripProdCreds = !allowProdFallback && isProdSupabaseRef(effectiveUrl, effectiveKey);
+  const stripForbiddenCreds = isForbiddenClientKeyOrProdRef(effectiveUrl, effectiveKey, allowProdFallback);
+
+  const sanitizedUrl = stripForbiddenCreds ? "" : effectiveUrl;
+  const sanitizedKey = stripForbiddenCreds ? "" : effectiveKey;
 
   const defineMap: Record<string, string> = {
     "import.meta.env.VITE_APP_TARGET": JSON.stringify(appTarget),
     __ABLEBIZ_DEPLOY_ENV__: JSON.stringify(deployEnv),
     __ABLEBIZ_ALLOW_PROD_FALLBACK__: JSON.stringify(allowProdFallback),
+    __ABLEBIZ_SUPABASE_URL__: JSON.stringify(sanitizedUrl),
+    __ABLEBIZ_SUPABASE_ANON_KEY__: JSON.stringify(sanitizedKey),
   };
 
-  if (stripProdCreds) {
-    // Defense in depth: never bake Production Supabase credentials into Preview or non-production bundles
+  if (stripForbiddenCreds) {
+    // Defense in depth: never bake Production credentials into non-prod bundles or secret keys into any client bundle
     defineMap["import.meta.env.VITE_SUPABASE_URL"] = JSON.stringify("");
     defineMap["import.meta.env.VITE_SUPABASE_ANON_KEY"] = JSON.stringify("");
   }

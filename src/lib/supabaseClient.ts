@@ -3,6 +3,8 @@ import { resolveSupabaseConfig, type SupabaseTargetMode } from "./supabaseEnvGua
 
 declare const __ABLEBIZ_DEPLOY_ENV__: string | undefined;
 declare const __ABLEBIZ_ALLOW_PROD_FALLBACK__: boolean | undefined;
+declare const __ABLEBIZ_SUPABASE_URL__: string | undefined;
+declare const __ABLEBIZ_SUPABASE_ANON_KEY__: string | undefined;
 
 // Production fallback is compile-time gated to Production builds ONLY (dead-code eliminated from Preview/Staging bundles).
 const PROD_FALLBACK_URL =
@@ -22,11 +24,21 @@ const DEPLOY_ENV =
 const ALLOW_PROD_FALLBACK =
   typeof __ABLEBIZ_ALLOW_PROD_FALLBACK__ !== "undefined" && __ABLEBIZ_ALLOW_PROD_FALLBACK__ === true;
 
+const CONFIGURED_URL =
+  typeof __ABLEBIZ_SUPABASE_URL__ !== "undefined"
+    ? __ABLEBIZ_SUPABASE_URL__
+    : (import.meta.env?.VITE_SUPABASE_URL as string | undefined);
+
+const CONFIGURED_ANON_KEY =
+  typeof __ABLEBIZ_SUPABASE_ANON_KEY__ !== "undefined"
+    ? __ABLEBIZ_SUPABASE_ANON_KEY__
+    : (import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined);
+
 const resolved = resolveSupabaseConfig({
   deployEnv: DEPLOY_ENV,
   hostname: typeof window !== "undefined" ? window.location.hostname : "",
-  configuredUrl: import.meta.env?.VITE_SUPABASE_URL as string | undefined,
-  configuredAnonKey: import.meta.env?.VITE_SUPABASE_ANON_KEY as string | undefined,
+  configuredUrl: CONFIGURED_URL,
+  configuredAnonKey: CONFIGURED_ANON_KEY,
   allowProdFallback: ALLOW_PROD_FALLBACK,
   prodFallbackUrl: PROD_FALLBACK_URL,
   prodFallbackAnonKey: PROD_FALLBACK_ANON_KEY,

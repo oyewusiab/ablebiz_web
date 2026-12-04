@@ -1,6 +1,7 @@
 export const PRODUCTION_SUPABASE_PROJECT_REF = "ksjphkqxudtkduuhnyvn";
 
 export type SupabaseTargetMode = "production" | "staging" | "blocked";
+export type SupabaseClientKeyFormat = "sb_publishable" | "jwt_anon" | "unknown";
 
 export interface SupabaseEnvGuardInput {
   deployEnv?: string;
@@ -18,6 +19,7 @@ export interface ResolvedSupabaseConfig {
   url: string | null;
   anonKey: string | null;
   projectRef: string | null;
+  keyFormat: SupabaseClientKeyFormat | null;
   error: string | null;
 }
 
@@ -32,7 +34,7 @@ function extractProjectRefFromUrl(urlStr: string): string | null {
   }
 }
 
-function extractProjectRefFromJwt(token: string): string | null {
+function parseJwtPayload(token: string): Record<string, unknown> | null {
   try {
     const parts = token.split(".");
     if (parts.length !== 3) return null;
@@ -43,20 +45,50 @@ function extractProjectRefFromJwt(token: string): string | null {
         ? atob(padded)
         : Buffer.from(padded, "base64").toString("utf8");
     const payload = JSON.parse(decoded);
-    return typeof payload?.ref === "string" ? payload.ref.toLowerCase() : null;
+    return payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+function inspectClientKey(token: string): {
+  format: SupabaseClientKeyFormat;
+  isPrivilegedSecret: boolean;
+  jwtRef: string | null;
+  jwtRole: string | null;
+} {
+  const trimmed = token.trim();
+  if (/^sb_secret_/i.test(trimmed)) {
+    return { format: "unknown", isPrivilegedSecret: true, jwtRef: null, jwtRole: "service_role" };
+  }
+  if (/^sb_publishable_[A-Za-z0-9_-]{16,}$/.test(trimmed)) {
+    return { format: "sb_publishable", isPrivilegedSecret: false, jwtRef: null, jwtRole: null };
+  }
+  const payload = parseJwtPayload(trimmed);
+  if (payload) {
+    const jwtRef = typeof payload.ref === "string" ? payload.ref.toLowerCase() : null;
+    const jwtRole = typeof payload.role === "string" ? payload.role.toLowerCase() : null;
+    const isPrivilegedSecret = jwtRole === "service_role" || jwtRole === "supabase_admin";
+    return {
+      format: isPrivilegedSecret ? "unknown" : "jwt_anon",
+      isPrivilegedSecret,
+      jwtRef,
+      jwtRole,
+    };
+  }
+  return { format: "unknown", isPrivilegedSecret: false, jwtRef: null, jwtRole: null };
 }
 
 /**
  * Fail-closed Supabase environment isolation guard.
  *
  * Guarantees:
+ * - Supports both Supabase `sb_publishable_...` keys and legacy JWT `anon` keys.
+ * - Rejects privileged server keys (`sb_secret_...` or JWT `service_role`) in client bundles.
  * - Vercel Preview, staging, and local non-production builds NEVER silently fall back
  *   to Production Supabase (ksjphkqxudtkduuhnyvn).
  * - Non-production builds refuse initialization if VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY
- *   is missing, malformed, or references Production (via URL or JWT ref).
+ *   is missing, malformed, unrecognized, or references Production (via URL or JWT ref).
  * - Production builds preserve existing Production hosting compatibility.
  */
 export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSupabaseConfig {
@@ -77,6 +109,7 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
         url: null,
         anonKey: null,
         projectRef: null,
+        keyFormat: null,
         error:
           "Supabase initialization blocked (fail-closed): Preview/Staging requires explicit VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY configured for an isolated staging project.",
       };
@@ -90,16 +123,43 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
         url: null,
         anonKey: null,
         projectRef: null,
+        keyFormat: null,
         error:
           "Supabase initialization blocked (fail-closed): VITE_SUPABASE_URL must be a valid https://<project-ref>.supabase.co URL.",
       };
     }
 
-    const jwtRef = extractProjectRefFromJwt(configuredAnonKey);
+    const keyInfo = inspectClientKey(configuredAnonKey);
+    if (keyInfo.isPrivilegedSecret) {
+      return {
+        enabled: false,
+        mode: "blocked",
+        url: null,
+        anonKey: null,
+        projectRef: null,
+        keyFormat: null,
+        error:
+          "Supabase initialization blocked (fail-closed): Privileged secret/service_role keys are prohibited in frontend VITE_SUPABASE_ANON_KEY.",
+      };
+    }
+
+    if (keyInfo.format === "unknown") {
+      return {
+        enabled: false,
+        mode: "blocked",
+        url: null,
+        anonKey: null,
+        projectRef: null,
+        keyFormat: null,
+        error:
+          "Supabase initialization blocked (fail-closed): VITE_SUPABASE_ANON_KEY must be a valid Supabase sb_publishable_ key or anon JWT.",
+      };
+    }
+
     if (
       urlRef === PRODUCTION_SUPABASE_PROJECT_REF ||
       configuredUrl.toLowerCase().includes(PRODUCTION_SUPABASE_PROJECT_REF) ||
-      jwtRef === PRODUCTION_SUPABASE_PROJECT_REF
+      keyInfo.jwtRef === PRODUCTION_SUPABASE_PROJECT_REF
     ) {
       return {
         enabled: false,
@@ -107,18 +167,20 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
         url: null,
         anonKey: null,
         projectRef: null,
+        keyFormat: null,
         error:
           "Supabase initialization blocked (fail-closed): Preview/Staging environments are prohibited from connecting to Production Supabase.",
       };
     }
 
-    if (jwtRef && jwtRef !== urlRef) {
+    if (keyInfo.jwtRef && keyInfo.jwtRef !== urlRef) {
       return {
         enabled: false,
         mode: "blocked",
         url: null,
         anonKey: null,
         projectRef: null,
+        keyFormat: null,
         error:
           "Supabase initialization blocked (fail-closed): VITE_SUPABASE_ANON_KEY project reference does not match VITE_SUPABASE_URL.",
       };
@@ -130,6 +192,7 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
       url: configuredUrl,
       anonKey: configuredAnonKey,
       projectRef: urlRef,
+      keyFormat: keyInfo.format,
       error: null,
     };
   }
@@ -139,13 +202,15 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
   const prodKey = configuredAnonKey || (input.allowProdFallback ? (input.prodFallbackAnonKey || "").trim() : "");
 
   const prodRef = prodUrl ? extractProjectRefFromUrl(prodUrl) : null;
-  if (!prodUrl || !prodKey || !prodRef) {
+  const prodKeyInfo = prodKey ? inspectClientKey(prodKey) : null;
+  if (!prodUrl || !prodKey || !prodRef || !prodKeyInfo || prodKeyInfo.isPrivilegedSecret) {
     return {
       enabled: false,
       mode: "blocked",
       url: null,
       anonKey: null,
       projectRef: null,
+      keyFormat: null,
       error: "Supabase initialization blocked: Missing or invalid Production Supabase configuration.",
     };
   }
@@ -156,6 +221,7 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
     url: prodUrl,
     anonKey: prodKey,
     projectRef: prodRef,
+    keyFormat: prodKeyInfo.format,
     error: null,
   };
 }
