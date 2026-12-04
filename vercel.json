@@ -1,5 +1,5 @@
 {
-  "cleanUrls": true,
+  "cleanUrls": false,
   "trailingSlash": false,
   "redirects": [
     {
@@ -36,6 +36,10 @@
     },
     {
       "source": "/admin/:path*",
+      "destination": "/admin-shell.html"
+    },
+    {
+      "source": "/admin-porter",
       "destination": "/admin-shell.html"
     },
     {

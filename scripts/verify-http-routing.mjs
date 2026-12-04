@@ -109,6 +109,12 @@ function assertCase(name, ok, detail = "") {
   if (!ok) failures++;
 }
 
+assertCase(
+  "vercel.json disables cleanUrls (prevents 404 on .html rewrites and 308 on GSC HTML verification file)",
+  vercelConfig.cleanUrls === false,
+  `cleanUrls=${String(vercelConfig.cleanUrls)}`
+);
+
 try {
   const cases = [
     { path: "/", expectStatus: 200, check: (r) => r.body.includes("<head>") && r.body.includes('rel="canonical" href="https://www.ablebiz.com.ng/"') && r.headers["x-content-type-options"] === "nosniff" },
