@@ -46,6 +46,12 @@ export default defineConfig(({ mode, isSsrBuild }) => {
   const sanitizedUrl = stripForbiddenCreds ? "" : effectiveUrl;
   const sanitizedKey = stripForbiddenCreds ? "" : effectiveKey;
 
+  if (!isSsrBuild) {
+    console.log(
+      `[ABLEBIZ Vite Guard] deployEnv=${deployEnv} target=${appTarget} urlSet=${Boolean(effectiveUrl)} keySet=${Boolean(effectiveKey)} stripped=${stripForbiddenCreds}`
+    );
+  }
+
   const defineMap: Record<string, string> = {
     "import.meta.env.VITE_APP_TARGET": JSON.stringify(appTarget),
     __ABLEBIZ_DEPLOY_ENV__: JSON.stringify(deployEnv),
