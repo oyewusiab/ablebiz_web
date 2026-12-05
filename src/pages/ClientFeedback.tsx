@@ -12,6 +12,29 @@ import {
 import { Seo } from "../components/Seo";
 import { supabase } from "../lib/supabaseClient";
 
+function mapFeedbackError(err: any): string {
+  const raw = String(err?.message || err?.details || "").toLowerCase();
+  if (raw.includes("duplicate_feedback_submission")) {
+    return "Your feedback has already been submitted for this survey. Thank you!";
+  }
+  if (raw.includes("feedback_rate_limit_exceeded")) {
+    return "Too many feedback submissions were received recently for this phone number. Please contact us on WhatsApp if you need direct follow-up.";
+  }
+  if (raw.includes("rating_out_of_range") || raw.includes("dimension_rating_out_of_range")) {
+    return "Please select valid star ratings between 1 and 5.";
+  }
+  if (raw.includes("recommendation_score_out_of_range")) {
+    return "Please select a recommendation score between 1 and 10.";
+  }
+  if (raw.includes("comments_too_long")) {
+    return "Your comments exceed the 2,000-character limit. Please shorten your note and try again.";
+  }
+  if (raw.includes("phone_invalid")) {
+    return "Please provide a valid phone number (7 to 16 digits) or leave the phone field blank.";
+  }
+  return "We could not save your feedback right now. Please try again or share your experience with us directly on WhatsApp below.";
+}
+
 export function ClientFeedbackPage() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token") || "";
@@ -43,29 +66,35 @@ export function ClientFeedbackPage() {
 
     setIsSubmitting(true);
     try {
-      const payload = {
-        rating,
-        professionalism_rating: professionalismRating,
-        timeliness_rating: timelinessRating,
-        communication_rating: communicationRating,
-        recommendation_score: recommendationScore,
-        comments: comments.trim() || null,
-        client_name: clientName.trim() || null,
-        client_phone: clientPhone.trim() || null,
-        source: "in_suite_survey" as const,
-        submission_token: token || `token-${Date.now()}`,
-        status: "published" as const,
-        is_verified: true,
-      };
+      if (!supabase) {
+        setErrorMessage(
+          "Our feedback service is temporarily unavailable. Please share your feedback directly on WhatsApp below."
+        );
+        return;
+      }
 
-      if (supabase) {
-        await supabase.from("client_feedback").insert([payload]);
+      const { data, error } = await supabase.rpc("ablebiz_submit_client_feedback", {
+        p_rating: rating,
+        p_professionalism_rating: professionalismRating,
+        p_timeliness_rating: timelinessRating,
+        p_communication_rating: communicationRating,
+        p_recommendation_score: recommendationScore,
+        p_comments: comments.trim() || null,
+        p_client_name: clientName.trim() || null,
+        p_client_phone: clientPhone.trim() || null,
+        p_client_email: null,
+        p_submission_token: token.trim() || null,
+        p_service_label: initialService.trim() || null,
+      });
+
+      if (error || !data || !data.id) {
+        setErrorMessage(mapFeedbackError(error));
+        return;
       }
 
       setSubmitted(true);
     } catch (err: any) {
-      console.warn("Feedback submission notice:", err);
-      setSubmitted(true);
+      setErrorMessage(mapFeedbackError(err));
     } finally {
       setIsSubmitting(false);
     }
@@ -118,9 +147,27 @@ export function ClientFeedbackPage() {
           ) : (
             <form onSubmit={handleSubmit} className="space-y-6 text-xs">
               {errorMessage && (
-                <div className="p-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{errorMessage}</span>
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 space-y-2"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{errorMessage}</span>
+                  </div>
+                  <div>
+                    <a
+                      href={`https://wa.me/2348160486023?text=${encodeURIComponent(
+                        `Hello ABLEBIZ, I would like to share client feedback (${rating}/5 stars).`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 underline underline-offset-2 hover:text-emerald-800"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      Send Feedback via WhatsApp
+                    </a>
+                  </div>
                 </div>
               )}
 

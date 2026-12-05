@@ -365,53 +365,14 @@ export function HrWorkspacePage() {
     }
   }, [profile?.id]);
 
-  // Safe identity guard: Never fabricate auth_uid or allow unprovisioned profiles
-  if (!profile || !profile.auth_uid || profile.auth_status === "not_provisioned") {
-    return (
-      <div className="rounded-2xl border border-red-200 bg-white p-8 text-center shadow-xs max-w-lg mx-auto my-12">
-        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600 border border-red-200">
-          <ShieldAlert className="h-6 w-6" />
-        </div>
-        <h2 className="text-lg font-bold text-slate-900">Staff Profile Not Provisioned</h2>
-        <p className="mt-2 text-xs text-slate-600 leading-relaxed">
-          Your current session cannot be resolved to a verified, provisioned ABLEBIZ SUITE staff identity.
-          For security reasons, accounts are never matched by email alone. Please contact a Super Administrator
-          to reconcile your profile in <strong>Staff &amp; RBAC</strong>.
-        </p>
-      </div>
-    );
-  }
-
-  // Route & Section Authorization Resolution
-  const normalizedSection = (section || "").toLowerCase().trim();
-
-  // If ordinary staff (no management HR permissions) visits /admin/hr or any management sub-route,
-  // enforce /admin/hr/portal strictly.
-  if (!hasMgmtAccess && normalizedSection !== "portal") {
-    return <Navigate to="/admin/hr/portal" replace />;
-  }
-
-  // If management staff visits /admin/hr without a section, default to /admin/hr/overview
-  if (hasMgmtAccess && !normalizedSection) {
-    return <Navigate to="/admin/hr/overview" replace />;
-  }
-
-  const isPortalMode = normalizedSection === "portal" || !hasMgmtAccess;
-  const activeMgmtTab: HrManagementTab = !isPortalMode
-    ? (normalizedSection as HrManagementTab)
-    : "overview";
-
-  // Block unauthorized management sub-routes (e.g. operations_manager visiting /admin/hr/settings or /admin/hr/documents)
-  if (!isPortalMode && !canAccessHrManagementTab(profile.role, activeMgmtTab)) {
-    return <Navigate to="/admin/hr/overview" replace />;
-  }
-
   // Active super_admin count for maker-checker checks
   const activeSuperAdminCount = staffList.filter(
     (s) => normalizeStaffRole(s.role) === "super_admin" && s.is_active
   ).length;
 
   // Map staff by ID for fast manager & name lookups
+  // NOTE: All React hooks must remain strictly above any conditional returns/redirects
+  // to prevent React Error #310 (Rendered more hooks than during the previous render).
   const staffMap = useMemo(() => {
     const map = new Map<string, StaffProfile>();
     staffList.forEach((s) => map.set(s.id, s));
@@ -421,11 +382,11 @@ export function HrWorkspacePage() {
   const privateDetailsMap = useMemo(() => {
     const map = new Map<string, HrStaffDetails>();
     allPrivateDetails.forEach((d) => map.set(d.staff_id, d));
-    if (ownPrivateDetails) {
+    if (ownPrivateDetails && profile?.id) {
       map.set(profile.id, ownPrivateDetails);
     }
     return map;
-  }, [allPrivateDetails, ownPrivateDetails, profile.id]);
+  }, [allPrivateDetails, ownPrivateDetails, profile?.id]);
 
   // Period boundary helper for Overview & Reports
   const periodStartDate = useMemo(() => {
@@ -463,8 +424,11 @@ export function HrWorkspacePage() {
     [attendanceRecords, todayStr]
   );
   const myTodayAttendance = useMemo(
-    () => attendanceRecords.find((a) => a.staff_id === profile.id && a.attendance_date === todayStr),
-    [attendanceRecords, profile.id, todayStr]
+    () =>
+      profile?.id
+        ? attendanceRecords.find((a) => a.staff_id === profile.id && a.attendance_date === todayStr)
+        : undefined,
+    [attendanceRecords, profile?.id, todayStr]
   );
 
   const pendingLeaveRequests = useMemo(
@@ -482,16 +446,16 @@ export function HrWorkspacePage() {
 
   // Self-service scoped records
   const myLeaveRequests = useMemo(
-    () => leaveRequests.filter((l) => l.staff_id === profile.id),
-    [leaveRequests, profile.id]
+    () => (profile?.id ? leaveRequests.filter((l) => l.staff_id === profile.id) : []),
+    [leaveRequests, profile?.id]
   );
   const myAttendanceRecords = useMemo(
-    () => attendanceRecords.filter((a) => a.staff_id === profile.id),
-    [attendanceRecords, profile.id]
+    () => (profile?.id ? attendanceRecords.filter((a) => a.staff_id === profile.id) : []),
+    [attendanceRecords, profile?.id]
   );
   const myAttendanceCorrections = useMemo(
-    () => attendanceCorrections.filter((c) => c.staff_id === profile.id),
-    [attendanceCorrections, profile.id]
+    () => (profile?.id ? attendanceCorrections.filter((c) => c.staff_id === profile.id) : []),
+    [attendanceCorrections, profile?.id]
   );
   const myPermittedDocuments = useMemo(
     () =>
@@ -499,11 +463,14 @@ export function HrWorkspacePage() {
         (d) =>
           !d.is_archived &&
           (d.visibility_scope === "company_wide" ||
-            (d.staff_id === profile.id && d.visibility_scope === "employee_and_hr"))
+            (Boolean(profile?.id) &&
+              d.staff_id === profile?.id &&
+              d.visibility_scope === "employee_and_hr"))
       ),
-    [hrDocuments, profile.id]
+    [hrDocuments, profile?.id]
   );
   const publishedAnnouncementsForMe = useMemo(() => {
+    if (!profile) return [];
     const myCanonicalRole = normalizeStaffRole(profile.role);
     return announcements.filter((a) => {
       if (a.status !== "published") return false;
@@ -512,7 +479,7 @@ export function HrWorkspacePage() {
       if (a.target_role && normalizeStaffRole(a.target_role) !== myCanonicalRole) return false;
       return true;
     });
-  }, [announcements, profile.department, profile.role, todayStr]);
+  }, [announcements, profile, todayStr]);
 
   // Leave balance computation (Strictly only when leave_balances_enabled AND annual_entitlement_days is defined)
   const currentYear = new Date().getFullYear();
@@ -560,6 +527,47 @@ export function HrWorkspacePage() {
       return matchesSearch && matchesRole && matchesDept && matchesStatus;
     });
   }, [staffList, dirSearch, dirRoleFilter, dirDeptFilter, dirStatusFilter]);
+
+  // Safe identity guard: Never fabricate auth_uid or allow unprovisioned profiles
+  if (!profile || !profile.auth_uid || profile.auth_status === "not_provisioned") {
+    return (
+      <div className="rounded-2xl border border-red-200 bg-white p-8 text-center shadow-xs max-w-lg mx-auto my-12">
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600 border border-red-200">
+          <ShieldAlert className="h-6 w-6" />
+        </div>
+        <h2 className="text-lg font-bold text-slate-900">Staff Profile Not Provisioned</h2>
+        <p className="mt-2 text-xs text-slate-600 leading-relaxed">
+          Your current session cannot be resolved to a verified, provisioned ABLEBIZ SUITE staff identity.
+          For security reasons, accounts are never matched by email alone. Please contact a Super Administrator
+          to reconcile your profile in <strong>Staff &amp; RBAC</strong>.
+        </p>
+      </div>
+    );
+  }
+
+  // Route & Section Authorization Resolution
+  const normalizedSection = (section || "").toLowerCase().trim();
+
+  // If ordinary staff (no management HR permissions) visits /admin/hr or any management sub-route,
+  // enforce /admin/hr/portal strictly.
+  if (!hasMgmtAccess && normalizedSection !== "portal") {
+    return <Navigate to="/admin/hr/portal" replace />;
+  }
+
+  // If management staff visits /admin/hr without a section, default to /admin/hr/overview
+  if (hasMgmtAccess && !normalizedSection) {
+    return <Navigate to="/admin/hr/overview" replace />;
+  }
+
+  const isPortalMode = normalizedSection === "portal" || !hasMgmtAccess;
+  const activeMgmtTab: HrManagementTab = !isPortalMode
+    ? (normalizedSection as HrManagementTab)
+    : "overview";
+
+  // Block unauthorized management sub-routes (e.g. operations_manager visiting /admin/hr/settings or /admin/hr/documents)
+  if (!isPortalMode && !canAccessHrManagementTab(profile.role, activeMgmtTab)) {
+    return <Navigate to="/admin/hr/overview" replace />;
+  }
 
   // ==========================================================================
   // ACTION HANDLERS
