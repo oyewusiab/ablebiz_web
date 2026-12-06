@@ -1,18 +1,47 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.8";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const EXACT_ALLOWED_ORIGINS = new Set([
+  "https://www.ablebiz.com.ng",
+  "https://suite.ablebiz.com.ng",
+  "https://ablebiz.com.ng",
+  "https://ablebizonline-git-feat-phase-2-8a7d41-adebayo-oyewusis-projects.vercel.app",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+  "http://127.0.0.1:4173",
+]);
 
-const jsonHeaders = {
-  ...corsHeaders,
-  "Content-Type": "application/json",
-  "Cache-Control": "no-store, max-age=0",
-  "Pragma": "no-cache",
-};
+const ABLEBIZ_VERCEL_PREVIEW_REGEX =
+  /^https:\/\/ablebizonline-[a-z0-9-]+-adebayo-oyewusis-projects\.vercel\.app$/i;
+
+function resolveAllowedOrigin(origin: string | null): string | null {
+  if (!origin) return null;
+  const trimmed = origin.trim();
+  if (EXACT_ALLOWED_ORIGINS.has(trimmed)) return trimmed;
+  if (ABLEBIZ_VERCEL_PREVIEW_REGEX.test(trimmed)) return trimmed;
+
+  const extraOrigins = Deno.env.get("ALLOWED_ORIGINS") || "";
+  if (extraOrigins) {
+    for (const entry of extraOrigins.split(",")) {
+      if (entry.trim() && entry.trim() === trimmed) return trimmed;
+    }
+  }
+  return null;
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const allowedOrigin = resolveAllowedOrigin(req.headers.get("Origin"));
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+  if (allowedOrigin) {
+    headers["Access-Control-Allow-Origin"] = allowedOrigin;
+  }
+  return headers;
+}
 
 const VALID_STAFF_ROLES = new Set([
   "super_admin",
@@ -27,6 +56,7 @@ const VALID_STAFF_ROLES = new Set([
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FUNCTION_VERSION = "2026-12-06-v1.4-hardened";
 
 interface RequestPayload {
   action: "create_staff" | "reconcile_staff" | "approve_request" | "diagnostic" | "complete_password_change";
@@ -39,8 +69,15 @@ interface RequestPayload {
   targetProfileId?: string;
 }
 
-function jsonResponse(body: Record<string, unknown>, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: jsonHeaders });
+function makeJsonResponder(corsHeaders: Record<string, string>) {
+  const headers = {
+    ...corsHeaders,
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store, max-age=0",
+    "Pragma": "no-cache",
+  };
+  return (body: Record<string, unknown>, status = 200): Response =>
+    new Response(JSON.stringify(body), { status, headers });
 }
 
 /**
@@ -86,7 +123,7 @@ async function findAuthUserByEmail(
   for (let page = 1; page <= 25; page++) {
     const { data, error } = await adminClient.auth.admin.listUsers({ page, perPage });
     if (error) {
-      throw new Error(`Failed to inspect Supabase Auth users directory: ${error.message}`);
+      throw new Error(`Auth directory lookup failed: ${error.message}`);
     }
     const users = data?.users || [];
     const match = users.find(
@@ -99,13 +136,26 @@ async function findAuthUserByEmail(
 }
 
 serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req);
+  const jsonResponse = makeJsonResponder(corsHeaders);
+
   // 1. Handle CORS Preflight & Enforce POST Method
   if (req.method === "OPTIONS") {
+    const reqOrigin = req.headers.get("Origin");
+    if (reqOrigin && !corsHeaders["Access-Control-Allow-Origin"]) {
+      return new Response("Forbidden origin", { status: 403, headers: { "Vary": "Origin" } });
+    }
     return new Response("ok", { headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method Not Allowed: Only POST requests are supported." }, 405);
+  }
+
+  // Reject disallowed browser origins explicitly
+  const requestOrigin = req.headers.get("Origin");
+  if (requestOrigin && !corsHeaders["Access-Control-Allow-Origin"]) {
+    return jsonResponse({ error: "Forbidden: Request origin is not authorized." }, 403);
   }
 
   try {
@@ -117,11 +167,12 @@ serve(async (req: Request) => {
       Deno.env.get("SUPABASE_SERVICE_KEY");
 
     if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceRoleKey) {
-      throw new Error("Server configuration error: Missing required Supabase runtime environment variables.");
+      console.error("[staff-provision] Missing required Supabase runtime environment variables.");
+      return jsonResponse({ error: "Service configuration error. Please contact an administrator." }, 500);
     }
 
     // 2. Strict Bearer Token Extraction & Live Validation via Supabase Auth getUser(jwt)
-    // Executes BEFORE any service-role client initialization or database access.
+    // Executes strictly BEFORE any service-role client initialization or database access.
     const authHeader = req.headers.get("Authorization")?.trim() || "";
     const bearerMatch = /^Bearer\s+(\S+)$/i.exec(authHeader);
     if (!bearerMatch) {
@@ -136,10 +187,7 @@ serve(async (req: Request) => {
 
     const { data: { user: callerUser }, error: callerAuthErr } = await callerClient.auth.getUser(callerJwt);
     if (callerAuthErr || !callerUser) {
-      return jsonResponse(
-        { error: `Unauthorized caller session: ${callerAuthErr?.message || "Invalid or expired token"}` },
-        401
-      );
+      return jsonResponse({ error: "Unauthorized caller session: Invalid or expired token." }, 401);
     }
 
     // 3. Verify Caller has an Active, Provisioned Staff Profile via verified auth_uid
@@ -157,7 +205,7 @@ serve(async (req: Request) => {
       return jsonResponse({ error: "Access Denied: Caller staff profile not found." }, 403);
     }
 
-    // Helper: Audit Logging (records both successful and failed operations; never logs passwords or tokens)
+    // Helper: Audit Logging (records both successful and failed operations; NEVER logs passwords or tokens)
     const logAudit = async (
       actionName: string,
       entityId: string | null,
@@ -196,7 +244,7 @@ serve(async (req: Request) => {
         await Promise.all(ops);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "unknown audit error";
-        console.warn("[EdgeFunction AuditLog] Warning:", msg);
+        console.warn("[staff-provision AuditLog] Warning:", msg);
       }
     };
 
@@ -232,16 +280,14 @@ serve(async (req: Request) => {
       body = parsed as RequestPayload;
     } catch {
       return jsonResponse(
-        {
-          error: "Invalid JSON in request body. The request body must be a valid JSON object, e.g. {\"action\": \"diagnostic\"}",
-        },
+        { error: "Invalid JSON in request body. Expected a JSON object with an action field." },
         400
       );
     }
 
     const { action } = body;
 
-    // Action: Complete Password Change (Available to any active, provisioned authenticated staff member for self only)
+    // Action: Complete Password Change (Self-scoped ONLY, active provisioned staff)
     if (action === "complete_password_change") {
       const { data: updatedProfile, error: updErr } = await adminClient
         .from("staff_profiles")
@@ -258,10 +304,10 @@ serve(async (req: Request) => {
           "staff_password_change_flag_failed",
           callerProfile.id,
           null,
-          { error: updErr.message },
+          { reason: "profile_update_error" },
           `Failed clearing must_change_password flag for ${callerProfile.email}`
         );
-        throw new Error(`Failed to update password change flag: ${updErr.message}`);
+        throw new Error(`Password flag update failed: ${updErr.message}`);
       }
 
       await logAudit(
@@ -310,7 +356,7 @@ serve(async (req: Request) => {
         callerRole: callerProfile.role,
         callerActive: callerProfile.is_active,
         adminAuthClientAvailable: Boolean(adminClient && adminClient.auth && adminClient.auth.admin),
-        functionVersion: "2026-12-06-v1.3-hardened",
+        functionVersion: FUNCTION_VERSION,
       });
     }
 
@@ -343,7 +389,7 @@ serve(async (req: Request) => {
           targetProfileId || null,
           null,
           { targetEmail: targetEmail || null, reason: "target_profile_not_found" },
-          `Staff reconciliation failed: target profile not found`
+          "Staff reconciliation failed: target profile not found"
         );
         return jsonResponse({ error: "Target staff profile not found for reconciliation." }, 404);
       }
@@ -369,10 +415,10 @@ serve(async (req: Request) => {
               "staff_reconcile_failed",
               targetProfile.id,
               { auth_status: targetProfile.auth_status },
-              { error: syncErr.message },
+              { reason: "status_sync_error" },
               `Staff reconciliation status sync failed for ${targetProfile.email}`
             );
-            throw new Error(`Database error confirming linked status: ${syncErr.message}`);
+            throw new Error(`Reconcile sync failed: ${syncErr.message}`);
           }
 
           await logAudit(
@@ -392,7 +438,6 @@ serve(async (req: Request) => {
         }
 
         // CASE B: An Auth account exists, but target staff_profiles.auth_uid does not match it
-        // DO NOT silently take ownership or reset password!
         await logAudit(
           "staff_reconcile_conflict",
           targetProfile.id,
@@ -403,7 +448,7 @@ serve(async (req: Request) => {
 
         return jsonResponse(
           {
-            error: `Reconciliation Conflict: A Supabase Auth identity for '${targetProfile.email}' already exists (Auth ID: ${existingAuthUser.id}), but staff_profiles has auth_uid '${targetProfile.auth_uid || "null"}'. Automatic credential override is blocked to prevent unauthorized account takeover. Explicit Super Admin resolution required.`,
+            error: `Reconciliation Conflict: A Supabase Auth identity for '${targetProfile.email}' already exists but does not match staff_profiles.auth_uid. Automatic credential override is blocked.`,
             conflictDetails: {
               email: targetProfile.email,
               existingAuthUserId: existingAuthUser.id,
@@ -428,15 +473,15 @@ serve(async (req: Request) => {
           "staff_reconcile_failed",
           targetProfile.id,
           { auth_status: targetProfile.auth_status },
-          { error: createAuthErr?.message || "Unknown Auth creation error" },
+          { reason: "auth_admin_create_failed" },
           `Staff reconciliation Auth creation failed for ${targetProfile.email}`
         );
-        throw new Error(`Failed to create Auth user: ${createAuthErr?.message || "Unknown error"}`);
+        return jsonResponse({ error: "Failed to provision authentication identity for this staff profile." }, 400);
       }
 
       const realAuthUid = newAuthData.user.id;
 
-      // Link staff_profiles with the newly created Auth user ID
+      // Atomically link only if auth_uid is still null (prevents concurrent double-reconcile)
       const { data: updatedProfile, error: updateProfErr } = await adminClient
         .from("staff_profiles")
         .update({
@@ -446,20 +491,23 @@ serve(async (req: Request) => {
           updated_at: new Date().toISOString(),
         })
         .eq("id", targetProfile.id)
+        .is("auth_uid", null)
         .select()
-        .single();
+        .maybeSingle();
 
-      if (updateProfErr) {
-        // Rollback created Auth user if profile update fails
+      if (updateProfErr || !updatedProfile) {
         await adminClient.auth.admin.deleteUser(realAuthUid);
         await logAudit(
           "staff_reconcile_failed",
           targetProfile.id,
           { auth_status: targetProfile.auth_status },
-          { error: updateProfErr.message, auth_rolled_back: true },
-          `Staff reconciliation DB update failed and Auth user rolled back for ${targetProfile.email}`
+          { reason: updatedProfile ? "profile_update_failed" : "concurrent_reconcile_conflict", auth_rolled_back: true },
+          `Staff reconciliation rolled back for ${targetProfile.email}`
         );
-        throw new Error(`Database error updating staff profile with auth_uid: ${updateProfErr.message}`);
+        if (!updateProfErr && !updatedProfile) {
+          return jsonResponse({ error: "Conflict: This staff profile was already reconciled concurrently." }, 409);
+        }
+        throw new Error(`Reconcile profile update failed: ${updateProfErr?.message}`);
       }
 
       await logAudit(
@@ -545,7 +593,7 @@ serve(async (req: Request) => {
 
       const tempPassword = generateSecureTempPassword();
 
-      // Create identity in Supabase Auth via Auth Admin API
+      // Create identity in Supabase Auth via Auth Admin API (atomic unique email enforcement)
       const { data: authData, error: authErr } = await adminClient.auth.admin.createUser({
         email,
         password: tempPassword,
@@ -554,14 +602,18 @@ serve(async (req: Request) => {
       });
 
       if (authErr || !authData?.user) {
+        const isDuplicateAuth = /already|registered|exists/i.test(authErr?.message || "");
         await logAudit(
           "staff_provision_failed",
           null,
           null,
-          { action: "create_staff", email, role, reason: "auth_admin_create_failed", error: authErr?.message || "Unknown" },
+          { action: "create_staff", email, role, reason: isDuplicateAuth ? "duplicate_auth_identity" : "auth_admin_create_failed" },
           `Staff Auth creation failed for ${email}`
         );
-        return jsonResponse({ error: `Auth Admin creation failed: ${authErr?.message || "Unknown error"}` }, 400);
+        return jsonResponse(
+          { error: isDuplicateAuth ? `An authentication account with email ${email} already exists.` : "Failed to create authentication account for staff member." },
+          isDuplicateAuth ? 409 : 400
+        );
       }
 
       const realAuthUid = authData.user.id;
@@ -584,16 +636,18 @@ serve(async (req: Request) => {
         .single();
 
       if (insertErr) {
-        // Rollback Auth user if profile insert fails to avoid dangling identities
         await adminClient.auth.admin.deleteUser(realAuthUid);
         await logAudit(
           "staff_provision_failed",
           null,
           null,
-          { action: "create_staff", email, role, reason: "profile_insert_failed", error: insertErr.message, auth_rolled_back: true },
+          { action: "create_staff", email, role, reason: "profile_insert_failed", auth_rolled_back: true },
           `Staff profile insert failed and Auth user rolled back for ${email}`
         );
-        throw new Error(`Failed to create staff profile: ${insertErr.message}`);
+        if (insertErr.code === "23505") {
+          return jsonResponse({ error: `A staff profile with email ${email} already exists.` }, 409);
+        }
+        throw new Error(`Staff profile insert failed: ${insertErr.message}`);
       }
 
       await logAudit(
@@ -613,7 +667,7 @@ serve(async (req: Request) => {
     }
 
     // =========================================================================
-    // ACTION C: APPROVE ADMIN CHANGE REQUEST (SUPER ADMIN APPROVAL)
+    // ACTION C: APPROVE ADMIN CHANGE REQUEST (ATOMIC CAS CONCURRENCY GUARD)
     // =========================================================================
     if (action === "approve_request") {
       const requestId = body.requestId?.trim();
@@ -621,53 +675,106 @@ serve(async (req: Request) => {
         return jsonResponse({ error: "A valid requestId UUID is required." }, 400);
       }
 
-      const { data: reqRecord, error: reqErr } = await adminClient
+      // REC-06 ATOMIC STATE TRANSITION:
+      // Atomically claim the row ONLY IF status = 'pending' AND request_type = 'create_staff'.
+      // PostgreSQL row-level locking guarantees at most ONE concurrent caller wins this UPDATE.
+      const claimTimestamp = new Date().toISOString();
+      const { data: claimedRecord, error: claimErr } = await adminClient
         .from("staff_change_requests")
-        .select("*")
+        .update({
+          status: "approved",
+          reviewed_by: callerProfile.id,
+          reviewed_at: claimTimestamp,
+        })
         .eq("id", requestId)
-        .single();
+        .eq("status", "pending")
+        .eq("request_type", "create_staff")
+        .select("*")
+        .maybeSingle();
 
-      if (reqErr || !reqRecord) {
-        return jsonResponse({ error: "Staff change request not found." }, 404);
+      if (claimErr) {
+        throw new Error(`Approval claim failed: ${claimErr.message}`);
       }
 
-      if (reqRecord.status !== "pending") {
+      if (!claimedRecord) {
+        // Inspect why atomic claim matched 0 rows (read-only; NEVER overwrites winning state!)
+        const { data: currentRecord } = await adminClient
+          .from("staff_change_requests")
+          .select("id, status, request_type")
+          .eq("id", requestId)
+          .maybeSingle();
+
+        if (!currentRecord) {
+          return jsonResponse({ error: "Staff change request not found." }, 404);
+        }
+
+        if (currentRecord.request_type !== "create_staff") {
+          return jsonResponse(
+            { error: "Edge Function provisioning only executes create_staff requests." },
+            400
+          );
+        }
+
+        if (currentRecord.status === "approved" || currentRecord.status === "executed") {
+          await logAudit(
+            "staff_provision_approval_conflict",
+            currentRecord.id,
+            { status: currentRecord.status },
+            { request_id: currentRecord.id, reason: "concurrent_or_already_executed" },
+            `Concurrent or duplicate approval blocked for request #${currentRecord.id.slice(0, 8)} (status: ${currentRecord.status})`
+          );
+          return jsonResponse(
+            {
+              error: `Conflict: Staff change request has already been ${currentRecord.status} by another operation.`,
+            },
+            409
+          );
+        }
+
         return jsonResponse(
-          { error: `Request cannot be approved: current status is ${reqRecord.status}` },
+          { error: `Request cannot be approved: current status is ${currentRecord.status}.` },
           400
         );
       }
 
-      if (reqRecord.request_type !== "create_staff") {
-        return jsonResponse(
-          { error: "Edge Function provisioning only executes create_staff requests." },
-          400
-        );
-      }
+      // Sole winning caller owns the 'approved' transition from here onward.
+      const markClaimedFailed = async (reasonMsg: string) => {
+        await adminClient
+          .from("staff_change_requests")
+          .update({
+            status: "failed",
+            execution_error: reasonMsg,
+            reviewed_by: callerProfile.id,
+            reviewed_at: new Date().toISOString(),
+          })
+          .eq("id", claimedRecord.id)
+          .eq("status", "approved");
+      };
 
-      const changes = reqRecord.requested_changes || {};
+      const changes = claimedRecord.requested_changes || {};
       const targetEmail = (changes.email || "").trim().toLowerCase();
       const targetFullName = (changes.full_name || "").trim();
-      const targetRole = (reqRecord.requested_role || "viewer").trim();
+      const targetRole = (claimedRecord.requested_role || "viewer").trim();
       const targetDept = (changes.department || "").trim() || "Operations";
       const targetPhone = (changes.phone || "").trim() || null;
 
       if (!targetEmail || !targetFullName || !EMAIL_REGEX.test(targetEmail)) {
+        const msg = "Missing or invalid requested email or full name in change request payload.";
+        await markClaimedFailed(msg);
         await logAudit(
           "staff_provision_approval_failed",
-          reqRecord.id,
+          claimedRecord.id,
           { status: "pending" },
-          { request_id: reqRecord.id, reason: "invalid_request_payload" },
-          `Staff change request #${reqRecord.id.slice(0, 8)} failed validation`
+          { request_id: claimedRecord.id, status: "failed", reason: "invalid_request_payload" },
+          `Staff change request #${claimedRecord.id.slice(0, 8)} failed validation`
         );
-        return jsonResponse(
-          { error: "Missing or invalid requested email or full name in change request payload." },
-          400
-        );
+        return jsonResponse({ error: msg }, 400);
       }
 
       if (!VALID_STAFF_ROLES.has(targetRole)) {
-        return jsonResponse({ error: `Invalid requested staff role: '${targetRole}'.` }, 400);
+        const msg = `Invalid requested staff role: '${targetRole}'.`;
+        await markClaimedFailed(msg);
+        return jsonResponse({ error: msg }, 400);
       }
 
       // Prevent duplicate staff profile before creating Auth user
@@ -679,24 +786,14 @@ serve(async (req: Request) => {
 
       if (existingProfile) {
         const dupMsg = `A staff profile with email ${targetEmail} already exists.`;
-        await adminClient
-          .from("staff_change_requests")
-          .update({
-            status: "failed",
-            execution_error: dupMsg,
-            reviewed_by: callerProfile.id,
-            reviewed_at: new Date().toISOString(),
-          })
-          .eq("id", reqRecord.id);
-
+        await markClaimedFailed(dupMsg);
         await logAudit(
           "staff_provision_approval_failed",
           existingProfile.id,
-          { request_id: reqRecord.id, status: "pending" },
-          { request_id: reqRecord.id, email: targetEmail, status: "failed", reason: "duplicate_staff_profile" },
-          `Staff change request #${reqRecord.id.slice(0, 8)} failed: duplicate email ${targetEmail}`
+          { request_id: claimedRecord.id, status: "pending" },
+          { request_id: claimedRecord.id, email: targetEmail, status: "failed", reason: "duplicate_staff_profile" },
+          `Staff change request #${claimedRecord.id.slice(0, 8)} failed: duplicate email ${targetEmail}`
         );
-
         return jsonResponse({ error: dupMsg }, 400);
       }
 
@@ -711,26 +808,19 @@ serve(async (req: Request) => {
       });
 
       if (authErr || !authData?.user) {
-        const errMsg = authErr?.message || "Unknown Auth Admin error";
-        await adminClient
-          .from("staff_change_requests")
-          .update({
-            status: "failed",
-            execution_error: errMsg,
-            reviewed_by: callerProfile.id,
-            reviewed_at: new Date().toISOString(),
-          })
-          .eq("id", reqRecord.id);
-
+        const isDuplicateAuth = /already|registered|exists/i.test(authErr?.message || "");
+        const safeErrMsg = isDuplicateAuth
+          ? `An authentication account with email ${targetEmail} already exists.`
+          : "Authentication account creation failed.";
+        await markClaimedFailed(safeErrMsg);
         await logAudit(
           "staff_provision_approval_failed",
-          reqRecord.id,
-          { request_id: reqRecord.id, status: "pending" },
-          { request_id: reqRecord.id, email: targetEmail, status: "failed", error: errMsg },
-          `Staff change request #${reqRecord.id.slice(0, 8)} failed during Auth creation`
+          claimedRecord.id,
+          { request_id: claimedRecord.id, status: "pending" },
+          { request_id: claimedRecord.id, email: targetEmail, status: "failed", reason: isDuplicateAuth ? "duplicate_auth_identity" : "auth_admin_create_failed" },
+          `Staff change request #${claimedRecord.id.slice(0, 8)} failed during Auth creation`
         );
-
-        return jsonResponse({ error: `Auth Admin creation failed: ${errMsg}` }, 400);
+        return jsonResponse({ error: safeErrMsg }, isDuplicateAuth ? 409 : 400);
       }
 
       const realAuthUid = authData.user.id;
@@ -754,45 +844,37 @@ serve(async (req: Request) => {
 
       if (insertErr) {
         await adminClient.auth.admin.deleteUser(realAuthUid);
-        await adminClient
-          .from("staff_change_requests")
-          .update({
-            status: "failed",
-            execution_error: insertErr.message,
-            reviewed_by: callerProfile.id,
-            reviewed_at: new Date().toISOString(),
-          })
-          .eq("id", reqRecord.id);
-
+        await markClaimedFailed("Failed to create staff profile record.");
         await logAudit(
           "staff_provision_approval_failed",
-          reqRecord.id,
-          { request_id: reqRecord.id, status: "pending" },
-          { request_id: reqRecord.id, email: targetEmail, status: "failed", error: insertErr.message, auth_rolled_back: true },
-          `Staff change request #${reqRecord.id.slice(0, 8)} failed during profile creation`
+          claimedRecord.id,
+          { request_id: claimedRecord.id, status: "pending" },
+          { request_id: claimedRecord.id, email: targetEmail, status: "failed", reason: "profile_insert_failed", auth_rolled_back: true },
+          `Staff change request #${claimedRecord.id.slice(0, 8)} failed during profile creation`
         );
-
-        throw new Error(`Failed to create staff profile: ${insertErr.message}`);
+        throw new Error(`Approval profile insert failed: ${insertErr.message}`);
       }
 
-      // Mark request executed
+      // Mark claimed request executed (strictly guarded on status = 'approved')
+      const completedAt = new Date().toISOString();
       await adminClient
         .from("staff_change_requests")
         .update({
           status: "executed",
           reviewed_by: callerProfile.id,
-          reviewed_at: new Date().toISOString(),
-          completed_at: new Date().toISOString(),
+          reviewed_at: claimTimestamp,
+          completed_at: completedAt,
           target_staff_profile_id: createdStaff.id,
         })
-        .eq("id", reqRecord.id);
+        .eq("id", claimedRecord.id)
+        .eq("status", "approved");
 
       await logAudit(
         "staff_auth_provision_approved",
         createdStaff.id,
-        { request_id: reqRecord.id, status: "pending" },
+        { request_id: claimedRecord.id, status: "pending" },
         { auth_uid: realAuthUid, auth_status: "provisioned", status: "executed", must_change_password: true },
-        `Staff creation request #${reqRecord.id.slice(0, 8)} approved and provisioned for ${targetFullName}`
+        `Staff creation request #${claimedRecord.id.slice(0, 8)} approved and provisioned for ${targetFullName}`
       );
 
       return jsonResponse({
@@ -805,8 +887,11 @@ serve(async (req: Request) => {
 
     return jsonResponse({ error: `Unsupported action: ${action}` }, 400);
   } catch (err: unknown) {
-    const safeMsg = err instanceof Error ? err.message : "Internal server error during provisioning";
-    console.error("[EdgeFunction Error]:", safeMsg);
-    return jsonResponse({ error: safeMsg }, 500);
+    const internalMsg = err instanceof Error ? err.message : "unknown error";
+    console.error("[staff-provision Error]:", internalMsg);
+    return jsonResponse(
+      { error: "Internal server error during staff provisioning. Please retry or contact an administrator." },
+      500
+    );
   }
 });
