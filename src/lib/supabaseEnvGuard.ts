@@ -1,4 +1,11 @@
 export const PRODUCTION_SUPABASE_PROJECT_REF = "ksjphkqxudtkduuhnyvn";
+export const STAGING_SUPABASE_PROJECT_REF = "lrbegezsemnxzovjpykg";
+
+const PRODUCTION_HOSTNAMES = new Set([
+  "ablebiz.com.ng",
+  "www.ablebiz.com.ng",
+  "suite.ablebiz.com.ng",
+]);
 
 export type SupabaseTargetMode = "production" | "staging" | "blocked";
 export type SupabaseClientKeyFormat = "sb_publishable" | "jwt_anon" | "unknown";
@@ -98,8 +105,10 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
   const configuredAnonKey = (input.configuredAnonKey || "").trim();
 
   const isExplicitProduction = deployEnv === "production";
+  const isProductionHost = Boolean(hostname) && PRODUCTION_HOSTNAMES.has(hostname);
   const isPreviewHost = Boolean(hostname) && /\.vercel\.app$/i.test(hostname);
-  const isNonProduction = !isExplicitProduction || (isPreviewHost && !isExplicitProduction);
+  const isProductionTarget = isExplicitProduction || isProductionHost;
+  const isNonProduction = !isProductionTarget || (isPreviewHost && !isExplicitProduction);
 
   if (isNonProduction) {
     if (!configuredUrl || !configuredAnonKey) {
@@ -197,13 +206,20 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
     };
   }
 
-  // Production environment: prefer explicit env vars, preserve existing Production fallback only in Production
+  // Production environment: enforce strict Production-only Supabase target (fail-closed against Staging mis-scoping)
   const prodUrl = configuredUrl || (input.allowProdFallback ? (input.prodFallbackUrl || "").trim() : "");
   const prodKey = configuredAnonKey || (input.allowProdFallback ? (input.prodFallbackAnonKey || "").trim() : "");
 
   const prodRef = prodUrl ? extractProjectRefFromUrl(prodUrl) : null;
   const prodKeyInfo = prodKey ? inspectClientKey(prodKey) : null;
-  if (!prodUrl || !prodKey || !prodRef || !prodKeyInfo || prodKeyInfo.isPrivilegedSecret) {
+  if (
+    !prodUrl ||
+    !prodKey ||
+    !prodRef ||
+    !prodKeyInfo ||
+    prodKeyInfo.isPrivilegedSecret ||
+    prodKeyInfo.format === "unknown"
+  ) {
     return {
       enabled: false,
       mode: "blocked",
@@ -212,6 +228,23 @@ export function resolveSupabaseConfig(input: SupabaseEnvGuardInput): ResolvedSup
       projectRef: null,
       keyFormat: null,
       error: "Supabase initialization blocked: Missing or invalid Production Supabase configuration.",
+    };
+  }
+
+  if (
+    prodRef === STAGING_SUPABASE_PROJECT_REF ||
+    prodRef !== PRODUCTION_SUPABASE_PROJECT_REF ||
+    (prodKeyInfo.jwtRef && prodKeyInfo.jwtRef !== PRODUCTION_SUPABASE_PROJECT_REF)
+  ) {
+    return {
+      enabled: false,
+      mode: "blocked",
+      url: null,
+      anonKey: null,
+      projectRef: null,
+      keyFormat: null,
+      error:
+        "Supabase initialization blocked (fail-closed): Production environment is prohibited from connecting to Staging or non-production Supabase projects.",
     };
   }
 

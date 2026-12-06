@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Session, User as SupabaseAuthUser } from "@supabase/supabase-js";
-import { supabase, supabaseEnabled } from "../lib/supabaseClient";
+import { supabase, supabaseConfigError, supabaseEnabled } from "../lib/supabaseClient";
 import { isStaffAuthProvisioned } from "../lib/staffProvisioning";
 import { InactivityWarningModal } from "../components/admin/InactivityWarningModal";
 import {
@@ -391,8 +391,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // If already resolved for this user, do not redundantly re-query
-      if (resolvedUidRef.current === sess.user.id && profile) {
+      // If already resolved for this user, do not redundantly re-query (avoid stale closure on profile)
+      if (resolvedUidRef.current === sess.user.id) {
         setSession(sess);
         setIsLoading(false);
         return;
@@ -406,9 +406,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (profErr) {
           console.warn("[Auth] Staff profile resolution error:", profErr);
+          resolvedUidRef.current = null;
           setAuthError(profErr);
           setProfile(null);
           setPermissionsList([]);
+        } else if (prof && (!prof.is_active || (prof.role as string) === "customer")) {
+          const denyMsg = !prof.is_active
+            ? "Access Denied: Your staff profile has been deactivated. Please contact management."
+            : "Access Denied: Customer accounts do not have access to the internal ABLEBIZ SUITE portal.";
+          resolvedUidRef.current = null;
+          setAuthError(denyMsg);
+          setProfile(null);
+          setPermissionsList([]);
+          setSession(null);
+          supabase.auth.signOut({ scope: "local" }).catch(() => {});
         } else if (prof) {
           resolvedUidRef.current = sess.user.id;
           setProfile(prof);
@@ -672,7 +683,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, pass: string): Promise<{ ok: boolean; message?: string }> => {
     if (!supabaseEnabled || !supabase) {
-      return { ok: false, message: "Authentication service is currently unavailable." };
+      const msg = supabaseConfigError || "Authentication service is currently unavailable.";
+      setAuthError(msg);
+      return { ok: false, message: msg };
     }
 
     setAuthError(null);

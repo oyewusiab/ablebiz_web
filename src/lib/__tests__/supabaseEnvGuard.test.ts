@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   PRODUCTION_SUPABASE_PROJECT_REF,
+  STAGING_SUPABASE_PROJECT_REF,
   resolveSupabaseConfig,
 } from "../supabaseEnvGuard";
 
@@ -160,5 +161,66 @@ test("Production build preserves existing Production configuration and fallback"
   assert.equal(res.enabled, true);
   assert.equal(res.mode, "production");
   assert.equal(res.projectRef, PRODUCTION_SUPABASE_PROJECT_REF);
+  assert.equal(res.error, null);
+});
+
+test("Production build REFUSES Staging Supabase URL (blocks mis-scoped Vercel env vars fail-closed)", () => {
+  const res = resolveSupabaseConfig({
+    deployEnv: "production",
+    hostname: "www.ablebiz.com.ng",
+    configuredUrl: `https://${STAGING_SUPABASE_PROJECT_REF}.supabase.co`,
+    configuredAnonKey: "sb_publishable_example_staging_key_1234567890",
+    allowProdFallback: true,
+    prodFallbackUrl: `https://${PRODUCTION_SUPABASE_PROJECT_REF}.supabase.co`,
+    prodFallbackAnonKey: makeFakeJwt(PRODUCTION_SUPABASE_PROJECT_REF),
+  });
+
+  assert.equal(res.enabled, false);
+  assert.equal(res.mode, "blocked");
+  assert.equal(res.url, null);
+  assert.match(res.error || "", /prohibited from connecting to Staging/i);
+});
+
+test("Production build REFUSES Staging JWT anon key even when paired with Production URL", () => {
+  const res = resolveSupabaseConfig({
+    deployEnv: "production",
+    hostname: "www.ablebiz.com.ng",
+    configuredUrl: `https://${PRODUCTION_SUPABASE_PROJECT_REF}.supabase.co`,
+    configuredAnonKey: makeFakeJwt(STAGING_SUPABASE_PROJECT_REF),
+    allowProdFallback: true,
+  });
+
+  assert.equal(res.enabled, false);
+  assert.equal(res.mode, "blocked");
+  assert.match(res.error || "", /prohibited from connecting to Staging/i);
+});
+
+test("Production hostname (www.ablebiz.com.ng) REFUSES Staging credentials even if deployEnv is misconfigured", () => {
+  const res = resolveSupabaseConfig({
+    deployEnv: "development",
+    hostname: "www.ablebiz.com.ng",
+    configuredUrl: `https://${STAGING_SUPABASE_PROJECT_REF}.supabase.co`,
+    configuredAnonKey: "sb_publishable_example_staging_key_1234567890",
+    allowProdFallback: false,
+  });
+
+  assert.equal(res.enabled, false);
+  assert.equal(res.mode, "blocked");
+  assert.match(res.error || "", /prohibited from connecting to Staging/i);
+});
+
+test("Production build ACCEPTS explicit Production URL with valid sb_publishable key", () => {
+  const res = resolveSupabaseConfig({
+    deployEnv: "production",
+    hostname: "www.ablebiz.com.ng",
+    configuredUrl: `https://${PRODUCTION_SUPABASE_PROJECT_REF}.supabase.co`,
+    configuredAnonKey: "sb_publishable_example_prod_key_1234567890",
+    allowProdFallback: true,
+  });
+
+  assert.equal(res.enabled, true);
+  assert.equal(res.mode, "production");
+  assert.equal(res.projectRef, PRODUCTION_SUPABASE_PROJECT_REF);
+  assert.equal(res.keyFormat, "sb_publishable");
   assert.equal(res.error, null);
 });
