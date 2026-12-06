@@ -30,7 +30,11 @@ import {
   KeyRound,
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
-import { invokeStaffProvision } from "../../lib/staffProvisioning";
+import {
+  invokeStaffProvision,
+  isStaffAuthProvisioned,
+  resolveSuiteLoginUrl,
+} from "../../lib/staffProvisioning";
 import { useAuth, type StaffRole, type RolePermissionRule } from "../../auth/AuthContext";
 import {
   ROLE_DEFINITIONS,
@@ -322,11 +326,8 @@ export function StaffRbacPage() {
           phone: newStaffForm.phone.trim() || null,
         });
 
-        // Prepare portal login URL and open one-time credential modal
-        const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-        const loginUrl = isLocal
-          ? `${window.location.origin}/admin/login`
-          : "https://www.ablebiz.com.ng/admin/login";
+        // Prepare environment-specific portal login URL and open one-time credential modal
+        const loginUrl = resolveSuiteLoginUrl();
 
         setCredentialModalInfo({
           fullName: res.staff?.full_name || newStaffForm.fullName,
@@ -719,11 +720,8 @@ export function StaffRbacPage() {
               requestId: req.id,
             });
 
-            // Prepare login URL and show One-Time Credential Modal
-            const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-            const loginUrl = isLocal
-              ? `${window.location.origin}/admin/login`
-              : "https://www.ablebiz.com.ng/admin/login";
+            // Prepare environment-specific login URL and show One-Time Credential Modal
+            const loginUrl = resolveSuiteLoginUrl();
 
             setCredentialModalInfo({
               fullName: res.staff?.full_name || req.requested_changes?.full_name || "",
@@ -834,10 +832,7 @@ export function StaffRbacPage() {
         email: reconcileStaffTarget.email,
       });
 
-      const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-      const loginUrl = isLocal
-        ? `${window.location.origin}/admin/login`
-        : "https://www.ablebiz.com.ng/admin/login";
+      const loginUrl = resolveSuiteLoginUrl();
 
       setCredentialModalInfo({
         fullName: res.staff?.full_name || reconcileStaffTarget?.full_name || "",
@@ -878,7 +873,7 @@ export function StaffRbacPage() {
       );
     }
 
-    if (staff.auth_status === "provisioned" || (staff.auth_uid && !staff.auth_status)) {
+    if (isStaffAuthProvisioned(staff)) {
       return (
         <span className="rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold inline-flex items-center gap-1">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
@@ -1187,7 +1182,7 @@ export function StaffRbacPage() {
                         <td className="px-4 py-3.5 text-right">
                           <div className="flex items-center justify-end gap-1.5 flex-wrap">
                             {/* Provision Auth Button for Super Admin if Not Provisioned */}
-                            {isSuperAdmin && st.is_active && st.auth_status !== "provisioned" && (
+                            {isSuperAdmin && st.is_active && !isStaffAuthProvisioned(st) && (
                               <button
                                 onClick={() => {
                                   setReconcileStaffTarget(st);

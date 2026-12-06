@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Session, User as SupabaseAuthUser } from "@supabase/supabase-js";
 import { supabase, supabaseEnabled } from "../lib/supabaseClient";
+import { isStaffAuthProvisioned } from "../lib/staffProvisioning";
 import { InactivityWarningModal } from "../components/admin/InactivityWarningModal";
 import {
   recordUserActivity,
@@ -324,7 +325,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           };
         }
 
-        if (data.auth_status === "not_provisioned") {
+        if (!isStaffAuthProvisioned(data)) {
           return {
             profile: null,
             permissions: [],

@@ -59,6 +59,7 @@ import {
   type HrManagementTab,
   type HrPortalTab,
 } from "../../lib/hrPermissions";
+import { isStaffAuthProvisioned } from "../../lib/staffProvisioning";
 import {
   fetchHrWorkspaceData,
   updateOwnPersonalDetails,
@@ -529,7 +530,7 @@ export function HrWorkspacePage() {
   }, [staffList, dirSearch, dirRoleFilter, dirDeptFilter, dirStatusFilter]);
 
   // Safe identity guard: Never fabricate auth_uid or allow unprovisioned profiles
-  if (!profile || !profile.auth_uid || profile.auth_status === "not_provisioned") {
+  if (!profile || !isStaffAuthProvisioned(profile)) {
     return (
       <div className="rounded-2xl border border-red-200 bg-white p-8 text-center shadow-xs max-w-lg mx-auto my-12">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-50 text-red-600 border border-red-200">
