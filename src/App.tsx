@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { PublicApp } from "./apps/PublicApp";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 // Statically evaluated by Vite at build time:
 // - VITE_APP_TARGET=public -> Rollup tree-shakes SuiteApp out completely (0 KB in dist-public/)
@@ -28,18 +29,22 @@ export default function App() {
 
   if (import.meta.env.VITE_APP_TARGET === "suite") {
     return (
-      <Suspense fallback={<SuiteBootLoader />}>
-        <LazySuiteApp standalone />
-      </Suspense>
+      <ErrorBoundary title="ABLEBIZ Suite failed to initialize">
+        <Suspense fallback={<SuiteBootLoader />}>
+          <LazySuiteApp standalone />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   return (
     <PublicApp
       adminSlot={
-        <Suspense fallback={<SuiteBootLoader />}>
-          <LazySuiteApp />
-        </Suspense>
+        <ErrorBoundary title="ABLEBIZ Suite failed to load">
+          <Suspense fallback={<SuiteBootLoader />}>
+            <LazySuiteApp />
+          </Suspense>
+        </ErrorBoundary>
       }
     />
   );

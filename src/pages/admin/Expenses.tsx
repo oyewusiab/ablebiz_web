@@ -362,6 +362,10 @@ export function ExpensesPage() {
             <option value="software_cloud">Software & Subscriptions</option>
             <option value="logistics">Logistics & Dispatch</option>
             <option value="utilities">Utilities</option>
+            <option value="staff_payroll">HR Payroll Disbursement</option>
+            <option value="staff_benefits">HR Staff Benefits & Welfare</option>
+            <option value="staff_reimbursement">HR Staff Reimbursement</option>
+            <option value="staff_loan_advance">HR Staff Loan / Advance</option>
             <option value="other">Other</option>
           </select>
         </div>

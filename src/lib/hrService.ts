@@ -219,6 +219,33 @@ export const ALLOWED_HR_DOC_MIMES = [
 
 export const MAX_HR_DOC_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB
 
+export class HrSessionExpiredError extends Error {
+  code = "SESSION_EXPIRED" as const;
+  constructor(message = "Your session has expired. Please sign in again to access HR records.") {
+    super(message);
+    this.name = "HrSessionExpiredError";
+  }
+}
+
+export function isAuthSessionError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code || "").toUpperCase();
+  const status = Number(err.status || err.statusCode || 0);
+  const msg = String(err.message || err.details || "").toLowerCase();
+  return (
+    status === 401 ||
+    code === "PGRST301" ||
+    code === "PGRST302" ||
+    code === "401" ||
+    msg.includes("jwt expired") ||
+    msg.includes("invalid jwt") ||
+    msg.includes("jwt malformed") ||
+    msg.includes("not authenticated") ||
+    msg.includes("refresh token") ||
+    msg.includes("session expired")
+  );
+}
+
 export function isMissingSchemaError(err: any): boolean {
   if (!err) return false;
   const code = String(err.code || "");
@@ -316,14 +343,7 @@ export async function sendStaffNotification(params: {
   }
 }
 
-export async function fetchHrWorkspaceData(caller: StaffProfile) {
-  if (!supabaseEnabled || !supabase) {
-    throw new Error("Supabase is not configured.");
-  }
-
-  let hrTablesReady = true;
-
-  // 1. Always fetch canonical staff_profiles (authoritative directory), own tasks, and recent HR activity
+async function runHrWorkspaceQueries(caller: StaffProfile) {
   const isManagement =
     hasHrPermission(caller.role, "view_hr_overview") ||
     hasHrPermission(caller.role, "view_staff_directory");
@@ -353,13 +373,16 @@ export async function fetchHrWorkspaceData(caller: StaffProfile) {
             "hr_document",
             "hr_announcement",
             "hr_policy",
+            "hr_payroll_run",
+            "hr_staff_loan",
+            "hr_staff_benefit",
+            "hr_compensation",
           ])
           .order("created_at", { ascending: false })
           .limit(15)
       : Promise.resolve({ data: [], error: null }),
   ]);
 
-  // 2. Fetch HR-specific tables (detecting if MIGRATION_HR_WORKSPACE.sql is pending)
   const [
     policyRes,
     ownDetailsRes,
@@ -424,12 +447,82 @@ export async function fetchHrWorkspaceData(caller: StaffProfile) {
       : Promise.resolve({ data: null, error: null }),
   ]);
 
+  return {
+    staffRes,
+    changeReqsRes,
+    myTasksRes,
+    activityRes,
+    policyRes,
+    ownDetailsRes,
+    allDetailsRes,
+    leavePoliciesRes,
+    leaveRequestsRes,
+    attendanceRes,
+    correctionsRes,
+    docsRes,
+    announcementsRes,
+    milestonesRes,
+  };
+}
+
+export async function fetchHrWorkspaceData(caller: StaffProfile) {
+  if (!supabaseEnabled || !supabase) {
+    throw new Error("Supabase is not configured.");
+  }
+
+  let results = await runHrWorkspaceQueries(caller);
+
+  // Detect expired JWT / 401 auth errors and attempt a single clean session refresh before failing
+  const allErrors = [
+    results.staffRes.error,
+    results.policyRes.error,
+    results.leaveRequestsRes.error,
+    results.attendanceRes.error,
+    results.docsRes.error,
+    results.announcementsRes.error,
+  ].filter(Boolean);
+
+  if (allErrors.some((err) => isAuthSessionError(err))) {
+    const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+    if (refreshErr || !refreshed?.session) {
+      throw new HrSessionExpiredError();
+    }
+    results = await runHrWorkspaceQueries(caller);
+    if (isAuthSessionError(results.staffRes.error)) {
+      throw new HrSessionExpiredError();
+    }
+  }
+
+  // Never silently swallow a core staff_profiles fetch failure (would render false zeros on HR Overview)
+  if (results.staffRes.error) {
+    if (isAuthSessionError(results.staffRes.error)) {
+      throw new HrSessionExpiredError();
+    }
+    throw new Error(
+      results.staffRes.error.message || "Unable to load HR staff directory from database."
+    );
+  }
+
+  let hrTablesReady = true;
   if (
-    isMissingSchemaError(policyRes.error) ||
-    isMissingSchemaError(leaveRequestsRes.error) ||
-    isMissingSchemaError(attendanceRes.error)
+    isMissingSchemaError(results.policyRes.error) ||
+    isMissingSchemaError(results.leaveRequestsRes.error) ||
+    isMissingSchemaError(results.attendanceRes.error)
   ) {
     hrTablesReady = false;
+  }
+
+  const partialWarnings: string[] = [];
+  const nonFatalChecks: Array<{ label: string; error: any }> = [
+    { label: "Leave requests", error: results.leaveRequestsRes.error },
+    { label: "Attendance records", error: results.attendanceRes.error },
+    { label: "HR documents", error: results.docsRes.error },
+    { label: "Announcements", error: results.announcementsRes.error },
+  ];
+  for (const chk of nonFatalChecks) {
+    if (chk.error && !isMissingSchemaError(chk.error)) {
+      partialWarnings.push(`${chk.label}: ${chk.error.message || "query error"}`);
+    }
   }
 
   const defaultPolicy: HrPolicySettings = {
@@ -445,28 +538,32 @@ export async function fetchHrWorkspaceData(caller: StaffProfile) {
       "Standard ABLEBIZ SUITE HR operational policy. Leave entitlements become authoritative only when enabled and verified by Super Admin.",
   };
 
-  const milestonesData = (milestonesRes.data || {}) as {
-    birthdays?: HrUpcomingMilestone[];
-    anniversaries?: HrUpcomingMilestone[];
-  };
+  const milestonesRaw =
+    results.milestonesRes.data && typeof results.milestonesRes.data === "object"
+      ? (results.milestonesRes.data as {
+          birthdays?: unknown;
+          anniversaries?: unknown;
+        })
+      : {};
 
   return {
     hrTablesReady,
-    staffList: (staffRes.data || []) as StaffProfile[],
-    staffChangeRequests: (changeReqsRes.data || []) as any[],
-    myTasks: (myTasksRes.data || []) as any[],
-    recentActivities: (activityRes.data || []) as any[],
-    policySettings: (policyRes.data as HrPolicySettings) || defaultPolicy,
-    ownPrivateDetails: (ownDetailsRes.data as HrStaffDetails) || null,
-    allPrivateDetails: ((allDetailsRes.data || []) as HrStaffDetails[]),
-    leavePolicies: ((leavePoliciesRes.data || []) as HrLeavePolicy[]),
-    leaveRequests: ((leaveRequestsRes.data || []) as HrLeaveRequest[]),
-    attendanceRecords: ((attendanceRes.data || []) as HrAttendanceRecord[]),
-    attendanceCorrections: ((correctionsRes.data || []) as HrAttendanceCorrection[]),
-    hrDocuments: ((docsRes.data || []) as HrDocumentRecord[]),
-    announcements: ((announcementsRes.data || []) as HrAnnouncementRecord[]),
-    birthdays: milestonesData.birthdays || [],
-    anniversaries: milestonesData.anniversaries || [],
+    partialWarnings,
+    staffList: Array.isArray(results.staffRes.data) ? (results.staffRes.data as StaffProfile[]) : [],
+    staffChangeRequests: Array.isArray(results.changeReqsRes.data) ? (results.changeReqsRes.data as any[]) : [],
+    myTasks: Array.isArray(results.myTasksRes.data) ? (results.myTasksRes.data as any[]) : [],
+    recentActivities: Array.isArray(results.activityRes.data) ? (results.activityRes.data as any[]) : [],
+    policySettings: (results.policyRes.data as HrPolicySettings) || defaultPolicy,
+    ownPrivateDetails: (results.ownDetailsRes.data as HrStaffDetails) || null,
+    allPrivateDetails: Array.isArray(results.allDetailsRes.data) ? (results.allDetailsRes.data as HrStaffDetails[]) : [],
+    leavePolicies: Array.isArray(results.leavePoliciesRes.data) ? (results.leavePoliciesRes.data as HrLeavePolicy[]) : [],
+    leaveRequests: Array.isArray(results.leaveRequestsRes.data) ? (results.leaveRequestsRes.data as HrLeaveRequest[]) : [],
+    attendanceRecords: Array.isArray(results.attendanceRes.data) ? (results.attendanceRes.data as HrAttendanceRecord[]) : [],
+    attendanceCorrections: Array.isArray(results.correctionsRes.data) ? (results.correctionsRes.data as HrAttendanceCorrection[]) : [],
+    hrDocuments: Array.isArray(results.docsRes.data) ? (results.docsRes.data as HrDocumentRecord[]) : [],
+    announcements: Array.isArray(results.announcementsRes.data) ? (results.announcementsRes.data as HrAnnouncementRecord[]) : [],
+    birthdays: Array.isArray(milestonesRaw.birthdays) ? (milestonesRaw.birthdays as HrUpcomingMilestone[]) : [],
+    anniversaries: Array.isArray(milestonesRaw.anniversaries) ? (milestonesRaw.anniversaries as HrUpcomingMilestone[]) : [],
   };
 }
 

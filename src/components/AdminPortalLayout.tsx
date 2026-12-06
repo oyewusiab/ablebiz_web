@@ -39,6 +39,8 @@ import { useAuth } from "../auth/AuthContext";
 import { useTheme } from "../auth/ThemeContext";
 import { getRoleTitle, getRoleConfig } from "../auth/roleConfig";
 import { BrandLogo } from "./BrandLogo";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { canAccessHrManagementWorkspace, getDefaultHrManagementTab } from "../lib/hrPermissions";
 import {
   fetchUnreadNotificationCount,
   fetchStaffNotifications,
@@ -61,6 +63,108 @@ interface NavSection {
   title: string;
   items: NavItem[];
 }
+
+// Hoisted static navigation hierarchy so useMemo references remain stable across renders
+const STATIC_NAVIGATION_SECTIONS: NavSection[] = [
+  {
+    title: "OVERVIEW",
+    items: [
+      { name: "Manager Workbench", path: "/admin/dashboard", icon: LayoutDashboard },
+      { name: "My Self-Service Portal", path: "/admin/hr/portal", icon: UserCheck, module: "hr" },
+      { name: "Notifications", path: "/admin/notifications", icon: Bell },
+    ],
+  },
+  {
+    title: "CRM",
+    items: [
+      { name: "Leads Pipeline", path: "/admin/leads", icon: Users, module: "crm" },
+      { name: "Clients 360°", path: "/admin/clients", icon: Users, module: "crm" },
+      { name: "Businesses", path: "/admin/businesses", icon: Building2, module: "crm" },
+      { name: "Follow-ups", path: "/admin/follow-ups", icon: CheckSquare, module: "crm" },
+      { name: "Appointments", path: "/admin/appointments", icon: CalendarDays, module: "crm" },
+      { name: "Client Feedback", path: "/admin/service-quality", icon: Sparkles, module: "crm" },
+      { name: "Compliance Profiles", path: "/admin/compliance-calendar", icon: ShieldCheck, module: "crm" },
+    ],
+  },
+  {
+    title: "OPERATIONS",
+    items: [
+      { name: "Services Catalogue", path: "/admin/services-catalog", icon: Briefcase, module: "operations" },
+      { name: "Service Requests", path: "/admin/service-requests", icon: FileCheck2, module: "operations" },
+      { name: "CAC Operations", path: "/admin/cac-operations", icon: FileSpreadsheet, module: "operations" },
+      { name: "Tasks", path: "/admin/tasks", icon: CheckSquare, module: "operations" },
+      { name: "SLA & Deadlines", path: "/admin/sla-settings", icon: Clock, module: "operations" },
+      { name: "Workflows", path: "/admin/workflows", icon: Workflow, module: "operations" },
+      { name: "Compliance Calendar", path: "/admin/compliance-calendar", icon: Clock, module: "operations" },
+      { name: "Appointment Calendar", path: "/admin/appointments", icon: CalendarDays, module: "operations" },
+      { name: "Complaints & Resolution", path: "/admin/service-quality", icon: ShieldCheck, module: "operations" },
+      { name: "Knowledge Base & SOPs", path: "/admin/knowledge-base", icon: BookOpen },
+      { name: "Documents", path: "/admin/documents", icon: FolderOpen, module: "operations" },
+    ],
+  },
+  {
+    title: "FINANCE",
+    items: [
+      { name: "Quotations", path: "/admin/quotations", icon: FileSpreadsheet, module: "finance" },
+      { name: "Invoices", path: "/admin/invoices", icon: Receipt, module: "finance" },
+      { name: "Payments", path: "/admin/payments", icon: CreditCard, module: "finance" },
+      { name: "Expenses", path: "/admin/expenses", icon: DollarSign, module: "finance" },
+      { name: "Receipt Profitability", path: "/admin/finance/receipt-profitability", icon: Receipt, module: "finance" },
+      { name: "Expense Allocations", path: "/admin/finance/expense-allocations", icon: FileSpreadsheet, module: "finance" },
+      { name: "Vendors", path: "/admin/vendors", icon: Building2, module: "finance" },
+      { name: "Cash Flow Forecast", path: "/admin/finance/cash-flow-forecast", icon: TrendingUp, module: "finance" },
+    ],
+  },
+  {
+    title: "COMMUNICATION",
+    items: [
+      { name: "Client Communications", path: "/admin/communications", icon: MessageSquare },
+      { name: "Message Templates", path: "/admin/communication-templates", icon: Sparkles },
+    ],
+  },
+  {
+    title: "GROWTH",
+    items: [
+      { name: "Campaigns & Promos", path: "/admin/campaigns", icon: Sparkles, module: "campaigns" },
+      { name: "Marketing Attribution", path: "/admin/reports/marketing-attribution", icon: TrendingUp },
+      { name: "Referrals & Partners", path: "/admin/referrals", icon: TrendingUp },
+    ],
+  },
+  {
+    title: "REPORTING",
+    items: [
+      { name: "Executive Dashboard", path: "/admin/executive-dashboard", icon: BarChart3 },
+      { name: "Executive Reports", path: "/admin/reports", icon: BarChart3, module: "reports" },
+      { name: "Marketing Attribution", path: "/admin/reports/marketing-attribution", icon: TrendingUp },
+      { name: "Service Profitability", path: "/admin/reports/service-profitability", icon: DollarSign, module: "reports" },
+      { name: "Service Quality Reports", path: "/admin/service-quality", icon: Sparkles, module: "reports" },
+      { name: "Staff Performance", path: "/admin/reports/staff-performance", icon: Users, module: "reports" },
+    ],
+  },
+  {
+    title: "TEAM",
+    items: [
+      { name: "HR Workspace", path: "/admin/hr/overview", icon: UserCheck, module: "hr" },
+      { name: "Staff Workload & Performance", path: "/admin/team/staff-performance", icon: Users },
+      { name: "Approvals", path: "/admin/approvals", icon: ShieldCheck },
+      { name: "Staff & RBAC", path: "/admin/team", icon: ShieldCheck, superOnly: true },
+      { name: "Audit Trail", path: "/admin/audit-logs", icon: FileCheck2, superOnly: true },
+    ],
+  },
+  {
+    title: "AI ASSISTANT",
+    items: [
+      { name: "AI Secretary", path: "/admin/ai-secretary", icon: Bot },
+    ],
+  },
+  {
+    title: "SETTINGS",
+    items: [
+      { name: "Backup & Continuity", path: "/admin/backup-recovery", icon: ShieldCheck, superOnly: true },
+      { name: "System Settings", path: "/admin/settings", icon: Settings, superOnly: true },
+    ],
+  },
+];
 
 export function AdminPortalLayout() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -128,125 +232,38 @@ export function AdminPortalLayout() {
     await logout("logout");
   };
 
-  // Conceptual 10-section Navigation Hierarchy
-  const navigationSections: NavSection[] = [
-    {
-      title: "OVERVIEW",
-      items: [
-        { name: "Manager Workbench", path: "/admin/dashboard", icon: LayoutDashboard },
-        { name: "Notifications", path: "/admin/notifications", icon: Bell },
-      ],
-    },
-    {
-      title: "CRM",
-      items: [
-        { name: "Leads Pipeline", path: "/admin/leads", icon: Users, module: "crm" },
-        { name: "Clients 360°", path: "/admin/clients", icon: Users, module: "crm" },
-        { name: "Businesses", path: "/admin/businesses", icon: Building2, module: "crm" },
-        { name: "Follow-ups", path: "/admin/follow-ups", icon: CheckSquare, module: "crm" },
-        { name: "Appointments", path: "/admin/appointments", icon: CalendarDays, module: "crm" },
-        { name: "Client Feedback", path: "/admin/service-quality", icon: Sparkles, module: "crm" },
-        { name: "Compliance Profiles", path: "/admin/compliance-calendar", icon: ShieldCheck, module: "crm" },
-      ],
-    },
-    {
-      title: "OPERATIONS",
-      items: [
-        { name: "Services Catalogue", path: "/admin/services-catalog", icon: Briefcase, module: "operations" },
-        { name: "Service Requests", path: "/admin/service-requests", icon: FileCheck2, module: "operations" },
-        { name: "CAC Operations", path: "/admin/cac-operations", icon: FileSpreadsheet, module: "operations" },
-        { name: "Tasks", path: "/admin/tasks", icon: CheckSquare, module: "operations" },
-        { name: "SLA & Deadlines", path: "/admin/sla-settings", icon: Clock, module: "operations" },
-        { name: "Workflows", path: "/admin/workflows", icon: Workflow, module: "operations" },
-        { name: "Compliance Calendar", path: "/admin/compliance-calendar", icon: Clock, module: "operations" },
-        { name: "Appointment Calendar", path: "/admin/appointments", icon: CalendarDays, module: "operations" },
-        { name: "Complaints & Resolution", path: "/admin/service-quality", icon: ShieldCheck, module: "operations" },
-        { name: "Knowledge Base & SOPs", path: "/admin/knowledge-base", icon: BookOpen },
-        { name: "Documents", path: "/admin/documents", icon: FolderOpen, module: "operations" },
-      ],
-    },
-    {
-      title: "FINANCE",
-      items: [
-        { name: "Quotations", path: "/admin/quotations", icon: FileSpreadsheet, module: "finance" },
-        { name: "Invoices", path: "/admin/invoices", icon: Receipt, module: "finance" },
-        { name: "Payments", path: "/admin/payments", icon: CreditCard, module: "finance" },
-        { name: "Expenses", path: "/admin/expenses", icon: DollarSign, module: "finance" },
-        { name: "Receipt Profitability", path: "/admin/finance/receipt-profitability", icon: Receipt, module: "finance" },
-        { name: "Expense Allocations", path: "/admin/finance/expense-allocations", icon: FileSpreadsheet, module: "finance" },
-        { name: "Vendors", path: "/admin/vendors", icon: Building2, module: "finance" },
-        { name: "Cash Flow Forecast", path: "/admin/finance/cash-flow-forecast", icon: TrendingUp, module: "finance" },
-      ],
-    },
-    {
-      title: "COMMUNICATION",
-      items: [
-        { name: "Client Communications", path: "/admin/communications", icon: MessageSquare },
-        { name: "Message Templates", path: "/admin/communication-templates", icon: Sparkles },
-      ],
-    },
-    {
-      title: "GROWTH",
-      items: [
-        { name: "Campaigns & Promos", path: "/admin/campaigns", icon: Sparkles, module: "campaigns" },
-        { name: "Marketing Attribution", path: "/admin/reports/marketing-attribution", icon: TrendingUp },
-        { name: "Referrals & Partners", path: "/admin/referrals", icon: TrendingUp },
-      ],
-    },
-    {
-      title: "REPORTING",
-      items: [
-        { name: "Executive Dashboard", path: "/admin/executive-dashboard", icon: BarChart3 },
-        { name: "Executive Reports", path: "/admin/reports", icon: BarChart3, module: "reports" },
-        { name: "Marketing Attribution", path: "/admin/reports/marketing-attribution", icon: TrendingUp },
-        { name: "Service Profitability", path: "/admin/reports/service-profitability", icon: DollarSign, module: "reports" },
-        { name: "Service Quality Reports", path: "/admin/service-quality", icon: Sparkles, module: "reports" },
-        { name: "Staff Performance", path: "/admin/reports/staff-performance", icon: Users, module: "reports" },
-      ],
-    },
-    {
-      title: "TEAM",
-      items: [
-        { name: "HR & Staff Portal", path: "/admin/hr", icon: UserCheck, module: "hr" },
-        { name: "Staff Workload & Performance", path: "/admin/team/staff-performance", icon: Users },
-        { name: "Approvals", path: "/admin/approvals", icon: ShieldCheck },
-        { name: "Staff & RBAC", path: "/admin/team", icon: ShieldCheck, superOnly: true },
-        { name: "Audit Trail", path: "/admin/audit-logs", icon: FileCheck2, superOnly: true },
-      ],
-    },
-    {
-      title: "AI ASSISTANT",
-      items: [
-        { name: "AI Secretary", path: "/admin/ai-secretary", icon: Bot },
-      ],
-    },
-    {
-      title: "SETTINGS",
-      items: [
-        { name: "Backup & Continuity", path: "/admin/backup-recovery", icon: ShieldCheck, superOnly: true },
-        { name: "System Settings", path: "/admin/settings", icon: Settings, superOnly: true },
-      ],
-    },
-  ];
+  const hasHrMgmtWorkspace = canAccessHrManagementWorkspace(profile?.role);
+  const defaultHrPath = `/admin/hr/${getDefaultHrManagementTab(profile?.role)}`;
 
   // Filter sections and items based on staff permissions
   const filteredSections = useMemo(() => {
-    return navigationSections
+    return STATIC_NAVIGATION_SECTIONS
       .map((section) => {
-        const allowedItems = section.items.filter((item) => {
-          if (item.superOnly && !isSuper) return false;
-          if (item.module && !isSuper) {
-            return hasPermission(item.module, item.action || "view");
-          }
-          return true;
-        });
+        const allowedItems = section.items
+          .filter((item) => {
+            if (item.superOnly && !isSuper) return false;
+            if (item.path === "/admin/hr/overview" && !hasHrMgmtWorkspace) return false;
+            if (item.module && !isSuper) {
+              return hasPermission(item.module, item.action || "view");
+            }
+            return true;
+          })
+          .map((item) =>
+            item.path === "/admin/hr/overview" ? { ...item, path: defaultHrPath } : item
+          );
         return { ...section, items: allowedItems };
       })
       .filter((section) => section.items.length > 0);
-  }, [navigationSections, isSuper, hasPermission]);
+  }, [isSuper, hasHrMgmtWorkspace, defaultHrPath, hasPermission]);
 
   // Find active navigation domain based on current URL path
   const activeSectionTitle = useMemo(() => {
+    if (location.pathname.startsWith("/admin/hr/portal")) {
+      return "OVERVIEW";
+    }
+    if (location.pathname.startsWith("/admin/hr")) {
+      return "TEAM";
+    }
     for (const section of filteredSections) {
       for (const item of section.items) {
         if (
@@ -279,7 +296,7 @@ export function AdminPortalLayout() {
     }));
   };
 
-  const SidebarContent = ({ collapsed }: { collapsed: boolean }) => (
+  const renderSidebarContent = (collapsed: boolean) => (
     <div className="flex h-full flex-col bg-[#061738] text-white select-none">
       {/* Brand Header */}
       <div
@@ -335,9 +352,12 @@ export function AdminPortalLayout() {
                 <div className="space-y-0.5">
                   {section.items.map((item) => {
                     const isActive =
-                      location.pathname === item.path ||
-                      (item.path !== "/admin/dashboard" &&
-                        location.pathname.startsWith(item.path));
+                      item.path === defaultHrPath && defaultHrPath.startsWith("/admin/hr/")
+                        ? location.pathname === "/admin/hr" ||
+                          (location.pathname.startsWith("/admin/hr/") && !location.pathname.startsWith("/admin/hr/portal"))
+                        : location.pathname === item.path ||
+                          (item.path !== "/admin/dashboard" &&
+                            location.pathname.startsWith(item.path));
 
                     return (
                       <Link
@@ -424,7 +444,7 @@ export function AdminPortalLayout() {
         >
           <X className="h-4 w-4" />
         </button>
-        <SidebarContent collapsed={false} />
+        {renderSidebarContent(false)}
       </aside>
 
       {/* Desktop Sidebar */}
@@ -441,7 +461,7 @@ export function AdminPortalLayout() {
         >
           {isSidebarOpen ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </button>
-        <SidebarContent collapsed={!isSidebarOpen} />
+        {renderSidebarContent(!isSidebarOpen)}
       </aside>
 
       {/* Main App Workspace */}
@@ -594,7 +614,13 @@ export function AdminPortalLayout() {
         {/* Dynamic Route Workspace */}
         <main className="flex-1 overflow-y-auto bg-[#F8FAFC] p-4 lg:p-6">
           <div className="mx-auto max-w-[1600px]">
-            <Outlet />
+            <ErrorBoundary
+              resetKey={location.pathname}
+              title="Unable to render this workspace section"
+              onNavigateHome={() => navigate("/admin/dashboard")}
+            >
+              <Outlet />
+            </ErrorBoundary>
           </div>
         </main>
       </div>

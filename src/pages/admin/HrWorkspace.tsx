@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import {
   Users,
@@ -39,6 +39,12 @@ import {
   LogIn,
   LogOut,
   History,
+  Banknote,
+  Calculator,
+  Gift,
+  Wallet,
+  MinusCircle,
+  TrendingUp,
 } from "lucide-react";
 import { useAuth, type StaffProfile } from "../../auth/AuthContext";
 import {
@@ -53,6 +59,8 @@ import {
   canAccessHrManagementWorkspace,
   canAccessHrManagementTab,
   getAllowedHrManagementTabs,
+  getDefaultHrManagementTab,
+  isHrFinancialTab,
   evaluateLeaveDecisionEligibility,
   evaluateAttendanceCorrectionEligibility,
   canEditTargetStaffHrMetadata,
@@ -79,6 +87,8 @@ import {
   saveHrPolicySettings,
   updateLeavePolicyEntitlement,
   calculateWorkingDays,
+  HrSessionExpiredError,
+  isAuthSessionError,
   type HrPolicySettings,
   type HrStaffDetails,
   type HrLeavePolicy,
@@ -89,6 +99,9 @@ import {
   type HrAnnouncementRecord,
   type HrUpcomingMilestone,
 } from "../../lib/hrService";
+import { ErrorBoundary } from "../../components/ErrorBoundary";
+import { HrFinancialManagementPanel } from "../../components/hr/HrFinancialManagementPanel";
+import { EmployeeSelfServiceFinancePanel } from "../../components/hr/EmployeeSelfServiceFinancePanel";
 
 const CANONICAL_ROLES: CanonicalStaffRole[] = [
   "super_admin",
@@ -108,6 +121,12 @@ const MANAGEMENT_TAB_META: Array<{
 }> = [
   { key: "overview", label: "Overview", icon: BarChart3 },
   { key: "directory", label: "Staff Directory", icon: Users },
+  { key: "compensation", label: "Compensation", icon: Banknote },
+  { key: "payroll", label: "Payroll", icon: Calculator },
+  { key: "benefits", label: "Benefits & Welfare", icon: Gift },
+  { key: "loans", label: "Loans & Advances", icon: Wallet },
+  { key: "deductions", label: "Deductions", icon: MinusCircle },
+  { key: "finance-reports", label: "HR Finance Reports", icon: TrendingUp },
   { key: "attendance", label: "Attendance", icon: Clock },
   { key: "leave", label: "Leave Management", icon: Calendar },
   { key: "documents", label: "Documents", icon: FileText },
@@ -122,6 +141,9 @@ const PORTAL_TAB_META: Array<{
   icon: any;
 }> = [
   { key: "profile", label: "My Profile", icon: UserCheck },
+  { key: "my-compensation", label: "My Pay & Payslips", icon: Banknote },
+  { key: "my-benefits", label: "My Benefits & Claims", icon: Gift },
+  { key: "my-loans", label: "My Loans & Deductions", icon: Wallet },
   { key: "attendance", label: "My Attendance", icon: Clock },
   { key: "leave", label: "My Leave", icon: Calendar },
   { key: "documents", label: "My Documents", icon: FileText },
@@ -169,7 +191,7 @@ function handleFieldBlurAria(
 }
 
 export function HrWorkspacePage() {
-  const { profile, refreshProfile } = useAuth();
+  const { profile, refreshProfile, logout } = useAuth();
   const { section } = useParams<{ section?: string }>();
   const navigate = useNavigate();
 
@@ -184,9 +206,15 @@ export function HrWorkspacePage() {
   const [portalTab, setPortalTab] = useState<HrPortalTab>("profile");
   const [periodFilter, setPeriodFilter] = useState<"this_month" | "this_quarter" | "this_year" | "all">("this_month");
 
-  // Data state
+  // Data & lifecycle state
   const [loading, setLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [fatalLoadError, setFatalLoadError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [partialWarnings, setPartialWarnings] = useState<string[]>([]);
   const [hrTablesReady, setHrTablesReady] = useState(true);
+  const loadSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
   const [staffList, setStaffList] = useState<StaffProfile[]>([]);
   const [staffChangeRequests, setStaffChangeRequests] = useState<any[]>([]);
   const [myTasks, setMyTasks] = useState<any[]>([]);
@@ -321,13 +349,42 @@ export function HrWorkspacePage() {
     expires_at: "",
   });
 
-  // Load workspace data
-  const loadData = async () => {
-    if (!profile) return;
+  // Compute canonical route target early (pure derivation — no early returns above hooks!)
+  const isProfileProvisioned = Boolean(profile?.id && isStaffAuthProvisioned(profile));
+  const defaultMgmtTab = getDefaultHrManagementTab(profile?.role);
+  const normalizedSection = (section || "").toLowerCase().trim();
+  const redirectTarget: string | null = !isProfileProvisioned
+    ? null
+    : !hasMgmtAccess && normalizedSection !== "portal"
+      ? "/admin/hr/portal"
+      : hasMgmtAccess && !normalizedSection
+        ? `/admin/hr/${defaultMgmtTab}`
+        : normalizedSection !== "portal" &&
+            !canAccessHrManagementTab(profile?.role, normalizedSection as HrManagementTab)
+          ? `/admin/hr/${defaultMgmtTab}`
+          : null;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Load workspace data with stale-request & unmount guards and explicit session-expiry handling
+  const loadData = useCallback(async () => {
+    if (!profile || !isStaffAuthProvisioned(profile)) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
+    setFatalLoadError(null);
+    setSessionExpired(false);
+
     try {
       const res = await fetchHrWorkspaceData(profile);
+      if (!isMountedRef.current || seq !== loadSeqRef.current) return;
+
       setHrTablesReady(res.hrTablesReady);
+      setPartialWarnings(res.partialWarnings || []);
       setStaffList(res.staffList);
       setStaffChangeRequests(res.staffChangeRequests);
       setMyTasks(res.myTasks);
@@ -343,6 +400,7 @@ export function HrWorkspacePage() {
       setAnnouncements(res.announcements);
       setBirthdays(res.birthdays);
       setAnniversaries(res.anniversaries);
+      setHasLoadedOnce(true);
 
       setPersonalForm({
         phone: profile.phone || "",
@@ -354,17 +412,31 @@ export function HrWorkspacePage() {
           res.ownPrivateDetails?.emergency_contact_relationship || "",
       });
     } catch (err: any) {
-      setFeedbackError(err?.message || "Failed to load HR workspace data.");
-    } finally {
-      setLoading(false);
-    }
-  };
+      if (!isMountedRef.current || seq !== loadSeqRef.current) return;
 
+      if (err instanceof HrSessionExpiredError || isAuthSessionError(err)) {
+        setSessionExpired(true);
+        setFatalLoadError(
+          err?.message || "Your authentication session has expired. Please sign in again."
+        );
+      } else {
+        const msg = err?.message || "Failed to load HR workspace data.";
+        setFatalLoadError(msg);
+        setFeedbackError(msg);
+      }
+    } finally {
+      if (isMountedRef.current && seq === loadSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [profile]);
+
+  // Only fetch data when profile is provisioned AND not mid-redirect to another HR route
   useEffect(() => {
-    if (profile?.id) {
+    if (isProfileProvisioned && !redirectTarget) {
       loadData();
     }
-  }, [profile?.id]);
+  }, [isProfileProvisioned, redirectTarget, profile?.id, profile?.auth_uid, profile?.auth_status, loadData]);
 
   // Active super_admin count for maker-checker checks
   const activeSuperAdminCount = staffList.filter(
@@ -512,8 +584,8 @@ export function HrWorkspacePage() {
       const q = dirSearch.toLowerCase().trim();
       const matchesSearch =
         !q ||
-        s.full_name.toLowerCase().includes(q) ||
-        s.email.toLowerCase().includes(q) ||
+        (s.full_name || "").toLowerCase().includes(q) ||
+        (s.email || "").toLowerCase().includes(q) ||
         (s.department || "").toLowerCase().includes(q) ||
         (s.job_title || "").toLowerCase().includes(q) ||
         getRoleTitle(s.role).toLowerCase().includes(q);
@@ -546,29 +618,15 @@ export function HrWorkspacePage() {
     );
   }
 
-  // Route & Section Authorization Resolution
-  const normalizedSection = (section || "").toLowerCase().trim();
-
-  // If ordinary staff (no management HR permissions) visits /admin/hr or any management sub-route,
-  // enforce /admin/hr/portal strictly.
-  if (!hasMgmtAccess && normalizedSection !== "portal") {
-    return <Navigate to="/admin/hr/portal" replace />;
-  }
-
-  // If management staff visits /admin/hr without a section, default to /admin/hr/overview
-  if (hasMgmtAccess && !normalizedSection) {
-    return <Navigate to="/admin/hr/overview" replace />;
+  // Authoritative route redirect (strictly below all hooks!)
+  if (redirectTarget) {
+    return <Navigate to={redirectTarget} replace />;
   }
 
   const isPortalMode = normalizedSection === "portal" || !hasMgmtAccess;
   const activeMgmtTab: HrManagementTab = !isPortalMode
     ? (normalizedSection as HrManagementTab)
     : "overview";
-
-  // Block unauthorized management sub-routes (e.g. operations_manager visiting /admin/hr/settings or /admin/hr/documents)
-  if (!isPortalMode && !canAccessHrManagementTab(profile.role, activeMgmtTab)) {
-    return <Navigate to="/admin/hr/overview" replace />;
-  }
 
   // ==========================================================================
   // ACTION HANDLERS
@@ -1026,7 +1084,7 @@ export function HrWorkspacePage() {
             >
               <button
                 type="button"
-                onClick={() => navigate("/admin/hr/overview")}
+                onClick={() => navigate(`/admin/hr/${defaultMgmtTab}`)}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
                   !isPortalMode
                     ? "bg-[#0A2558] text-white shadow-2xs"
@@ -1082,6 +1140,94 @@ export function HrWorkspacePage() {
                 </code>{" "}
                 in the Supabase SQL Editor. No fake or browser-storage data is shown.
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {sessionExpired && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 p-5 text-xs text-red-900 shadow-xs"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-red-950">Session Expired — Sign In Required</p>
+                <p className="mt-0.5 text-red-800">
+                  {fatalLoadError || "Your authentication session expired while navigating. Sign in again to protect confidential HR records."}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => logout("session_expired")}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-red-700 px-4 py-2 text-xs font-bold text-white hover:bg-red-800 transition"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign In Again</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!sessionExpired && fatalLoadError && !hasLoadedOnce && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-white p-6 text-center shadow-xs"
+        >
+          <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border border-red-200 bg-red-50 text-red-600">
+            <AlertCircle className="h-5 w-5" />
+          </div>
+          <h2 className="text-sm font-bold text-slate-900">Unable to load HR Workspace</h2>
+          <p className="mt-1 text-xs text-slate-600 max-w-md mx-auto">{fatalLoadError}</p>
+          <div className="mt-4 flex justify-center gap-2">
+            <button
+              type="button"
+              onClick={loadData}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A2558] px-4 py-2 text-xs font-bold text-white hover:bg-[#061738] disabled:opacity-50 transition"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>Retry</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {partialWarnings.length > 0 && hasLoadedOnce && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+            <span>Some HR sub-records could not be refreshed ({partialWarnings.join("; ")}).</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadData}
+            className="shrink-0 rounded-lg bg-amber-200/70 px-2.5 py-1 text-[11px] font-bold text-amber-950 hover:bg-amber-200"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {loading && !hasLoadedOnce && !fatalLoadError && (
+        <div className="space-y-4" aria-busy="true" aria-label="Loading HR Workspace">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs animate-pulse">
+                <div className="h-3 w-24 rounded bg-slate-200" />
+                <div className="mt-4 h-7 w-16 rounded bg-slate-200" />
+                <div className="mt-2 h-3 w-32 rounded bg-slate-100" />
+              </div>
+            ))}
+          </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-2xs animate-pulse">
+            <div className="h-4 w-48 rounded bg-slate-200" />
+            <div className="mt-4 space-y-2.5">
+              <div className="h-10 w-full rounded-xl bg-slate-100" />
+              <div className="h-10 w-full rounded-xl bg-slate-100" />
             </div>
           </div>
         </div>
@@ -1227,8 +1373,22 @@ export function HrWorkspacePage() {
       {/* ==================================================================== */}
       {/* 4. MANAGEMENT WORKSPACE VIEWS                                        */}
       {/* ==================================================================== */}
-      {!isPortalMode && (
+      {!isPortalMode && !sessionExpired && hasLoadedOnce && (
         <>
+          {/* ---------------------------------------------------------------- */}
+          {/* HR FINANCIAL MANAGEMENT MODULE (COMPENSATION, PAYROLL, LOANS...) */}
+          {/* ---------------------------------------------------------------- */}
+          {isHrFinancialTab(activeMgmtTab) && (
+            <ErrorBoundary resetKey={activeMgmtTab} title="HR Financial module encountered an error">
+              <HrFinancialManagementPanel
+                profile={profile}
+                staffList={staffList}
+                activeTab={activeMgmtTab}
+                onSessionExpired={() => setSessionExpired(true)}
+              />
+            </ErrorBoundary>
+          )}
+
           {/* ---------------------------------------------------------------- */}
           {/* A. HR OVERVIEW                                                   */}
           {/* ---------------------------------------------------------------- */}
@@ -1369,7 +1529,7 @@ export function HrWorkspacePage() {
                             Leave Request: {req.staff?.full_name || "Staff Member"}
                           </span>
                           <p className="text-[11px] text-slate-600">
-                            {req.leave_type.toUpperCase()} • {req.start_date} to {req.end_date} ({req.days_count} working days)
+                            {(req.leave_type || "leave").toUpperCase()} • {req.start_date} to {req.end_date} ({req.days_count} working days)
                           </p>
                         </div>
                         <button
@@ -2252,7 +2412,7 @@ export function HrWorkspacePage() {
                             const q = docSearch.toLowerCase().trim();
                             const matchQ =
                               !q ||
-                              d.title.toLowerCase().includes(q) ||
+                              (d.title || "").toLowerCase().includes(q) ||
                               (d.staff?.full_name || "").toLowerCase().includes(q);
                             const matchCat = docCatFilter === "all" || d.category === docCatFilter;
                             const matchScope =
@@ -2886,8 +3046,21 @@ export function HrWorkspacePage() {
       {/* ==================================================================== */}
       {/* 5. MY STAFF PORTAL (PERSONALIZED SELF-SERVICE EXPERIENCE)            */}
       {/* ==================================================================== */}
-      {isPortalMode && (
+      {isPortalMode && !sessionExpired && hasLoadedOnce && (
         <div className="space-y-6">
+          {/* ---------------------------------------------------------------- */}
+          {/* EMPLOYEE SELF-SERVICE FINANCIAL PORTAL                           */}
+          {/* ---------------------------------------------------------------- */}
+          {(portalTab === "my-compensation" || portalTab === "my-benefits" || portalTab === "my-loans") && (
+            <ErrorBoundary resetKey={portalTab} title="Self-Service Financial View Error">
+              <EmployeeSelfServiceFinancePanel
+                profile={profile}
+                portalTab={portalTab}
+                onSessionExpired={() => setSessionExpired(true)}
+              />
+            </ErrorBoundary>
+          )}
+
           {/* ---------------------------------------------------------------- */}
           {/* PORTAL TAB 1: MY PROFILE & PERMITTED PERSONAL DETAILS            */}
           {/* ---------------------------------------------------------------- */}

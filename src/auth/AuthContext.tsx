@@ -648,7 +648,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = async () => {
     if (!supabase) return;
-    setIsLoading(true);
+    // Only engage full-screen auth loading when no staff profile is currently hydrated.
+    // Otherwise refresh silently in place so ProtectedRoute does NOT unmount the active workspace.
+    const shouldBlockUi = !profile;
+    if (shouldBlockUi) {
+      setIsLoading(true);
+    }
     try {
       const {
         data: { session: curSession },
@@ -677,7 +682,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.error("[Auth] refreshProfile error:", err);
       setAuthError(err?.message || "Failed to refresh profile.");
     } finally {
-      setIsLoading(false);
+      if (shouldBlockUi) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -867,7 +874,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       hasPermission,
       refreshProfile,
     }),
-    [suiteUser, profile, session, isLoading, authError]
+    [suiteUser, profile, session, isLoading, authError, permissionsList]
   );
 
   const handleContinueSession = () => {

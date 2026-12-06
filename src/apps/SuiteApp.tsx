@@ -116,8 +116,8 @@ export function SuiteApp({ standalone = false }: { standalone?: boolean }) {
         <Route path="business-continuity" element={<Navigate to="/admin/backup-recovery" replace />} />
         <Route path="communications" element={<ProtectedRoute><ClientCommunicationsPage /></ProtectedRoute>} />
         <Route path="communication-templates" element={<ProtectedRoute><ClientCommunicationsPage /></ProtectedRoute>} />
-        <Route path="hr" element={<ProtectedRoute requiredModule="hr"><HrWorkspacePage /></ProtectedRoute>} />
-        <Route path="hr/:section" element={<ProtectedRoute requiredModule="hr"><HrWorkspacePage /></ProtectedRoute>} />
+        <Route path="hr/:section?" element={<ProtectedRoute requiredModule="hr"><HrWorkspacePage /></ProtectedRoute>} />
+        <Route path="my-portal" element={<ProtectedRoute requiredModule="hr"><Navigate to="/admin/hr/portal" replace /></ProtectedRoute>} />
         <Route path="team" element={<ProtectedRoute requiredRole={["super_admin", "admin"]}><StaffRbacPage /></ProtectedRoute>} />
         <Route path="team/staff-performance" element={<ProtectedRoute requiredRole={["super_admin", "admin", "operations_manager"]}><StaffPerformancePage /></ProtectedRoute>} />
         <Route path="campaigns" element={<ProtectedRoute><AdminCampaigns /></ProtectedRoute>} />

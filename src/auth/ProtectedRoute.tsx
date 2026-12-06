@@ -109,22 +109,7 @@ export function ProtectedRoute({
     const rolesArray = Array.isArray(requiredRole) ? requiredRole : [requiredRole];
     const isSuper = profile.role === "super_admin" || (profile.role as string) === "managing_director";
     if (!isSuper && !rolesArray.includes(profile.role)) {
-      return (
-        <div className="flex min-h-screen items-center justify-center bg-[#061738] p-4 text-white">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-white/5 p-8 text-center backdrop-blur-md">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/20 text-amber-400">
-              <ShieldAlert className="h-7 w-7" />
-            </div>
-            <h2 className="text-xl font-bold">Restricted Module</h2>
-            <p className="mt-2 text-sm text-slate-300">
-              Your assigned role ({profile.role}) does not have permission to access this area.
-            </p>
-            <div className="mt-6 flex justify-center gap-3">
-              <Navigate to="/admin/dashboard" replace />
-            </div>
-          </div>
-        </div>
-      );
+      return <Navigate to="/admin/dashboard" replace />;
     }
   }
 
