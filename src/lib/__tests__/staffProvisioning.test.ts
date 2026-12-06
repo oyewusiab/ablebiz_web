@@ -4,6 +4,7 @@ import {
   extractFunctionsHttpStatus,
   shouldFallbackToStaffProvision,
   invokeStaffProvisionWithInvoker,
+  resolvePrimaryProvisionFunction,
   resolveSuiteLoginUrl,
   normalizeStaffAuthStatus,
   isStaffAuthProvisioned,
@@ -234,4 +235,23 @@ test("Staff provisioning auth_status lifecycle normalization is consistent acros
   // Unknown status -> fail-closed
   assert.equal(normalizeStaffAuthStatus("suspended_unknown", uid), "not_provisioned");
   assert.equal(isStaffAuthProvisioned({ auth_uid: uid, auth_status: "suspended_unknown" }), false);
+});
+
+test("resolvePrimaryProvisionFunction targets canonical staff-provision in staging and preserves super-api in production", async () => {
+  assert.equal(resolvePrimaryProvisionFunction("staging"), "staff-provision");
+  assert.equal(resolvePrimaryProvisionFunction("blocked"), "staff-provision");
+  assert.equal(resolvePrimaryProvisionFunction("production"), "super-api");
+
+  // Confirm staging primary invocation calls staff-provision directly (avoiding undeployed super-api CORS preflight failure)
+  const calls: string[] = [];
+  const res = await invokeStaffProvisionWithInvoker(
+    async (name) => {
+      calls.push(name);
+      return { data: { success: true, action: "diagnostic" }, error: null };
+    },
+    { action: "diagnostic" },
+    { primaryFunction: resolvePrimaryProvisionFunction("staging") }
+  );
+  assert.equal(res.success, true);
+  assert.deepEqual(calls, ["staff-provision"]);
 });

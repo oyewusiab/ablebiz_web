@@ -42,6 +42,14 @@ export interface ProvisionStaffResponse {
 
 export interface InvokeStaffProvisionOptions {
   headers?: Record<string, string>;
+  /**
+   * Optional explicit primary function slug override.
+   * Defaults to "super-api" in invokeStaffProvisionWithInvoker (preserving legacy alias
+   * with strict HTTP 404 fallback to "staff-provision"). In live non-production environments,
+   * invokeStaffProvision() targets the canonical "staff-provision" slug directly to avoid
+   * browser CORS preflight rejection on an undeployed legacy "super-api" endpoint.
+   */
+  primaryFunction?: "super-api" | "staff-provision";
 }
 
 export interface FunctionsInvokeResult<T = unknown> {
@@ -221,22 +229,35 @@ async function extractFunctionsErrorMessage(res: FunctionsInvokeResult): Promise
 }
 
 /**
- * Testable core invoker: invokes "super-api" first and falls back to "staff-provision"
- * ONLY when HTTP 404 is returned, preserving exact request payload and headers.
+ * Determine the primary Edge Function slug for a given Supabase target mode.
+ * - Staging / non-production: invoke canonical "staff-provision" directly so browsers
+ *   do not hit a CORS preflight failure on an undeployed legacy "super-api" slug.
+ * - Production: preserve legacy "super-api" primary with strict HTTP 404 fallback to "staff-provision".
+ */
+export function resolvePrimaryProvisionFunction(
+  targetMode: SupabaseTargetMode = supabaseTargetMode
+): "super-api" | "staff-provision" {
+  return targetMode === "production" ? "super-api" : "staff-provision";
+}
+
+/**
+ * Testable core invoker: invokes primaryFunction (default "super-api") and falls back to
+ * "staff-provision" ONLY when HTTP 404 is returned, preserving exact request payload and headers.
  */
 export async function invokeStaffProvisionWithInvoker(
   invokeFn: FunctionsInvoker,
   payload: ProvisionStaffPayload,
   options?: InvokeStaffProvisionOptions
 ): Promise<ProvisionStaffResponse> {
+  const primaryFunction = options?.primaryFunction ?? "super-api";
   const invokeOptions: { body: ProvisionStaffPayload; headers?: Record<string, string> } = {
     body: payload,
     ...(options?.headers ? { headers: { ...options.headers } } : {}),
   };
 
-  let res = await invokeFn("super-api", invokeOptions);
+  let res = await invokeFn(primaryFunction, invokeOptions);
 
-  if (shouldFallbackToStaffProvision(res)) {
+  if (primaryFunction === "super-api" && shouldFallbackToStaffProvision(res)) {
     res = await invokeFn("staff-provision", invokeOptions);
   }
 
@@ -266,10 +287,12 @@ export async function invokeStaffProvision(
     throw new Error("Supabase client is not configured.");
   }
 
+  const primaryFunction = options?.primaryFunction ?? resolvePrimaryProvisionFunction(supabaseTargetMode);
+
   return invokeStaffProvisionWithInvoker(
     (functionName, invokeOptions) =>
       supabase.functions.invoke(functionName, invokeOptions) as Promise<FunctionsInvokeResult>,
     payload,
-    options
+    { ...options, primaryFunction }
   );
 }
