@@ -21,16 +21,28 @@ import { MeetingLocationType } from "../lib/scheduling/types";
 function mapBookingError(err: any): string {
   const raw = String(err?.message || err?.details || "").toLowerCase();
   if (raw.includes("duplicate_booking_slot")) {
-    return "A booking already exists for this phone number at the selected date and time. Use Check Booking Status or pick another slot.";
+    return "A booking already exists for this phone number or email at the selected date and time. Use Check Booking Status or pick another slot.";
   }
   if (raw.includes("booking_rate_limit_exceeded")) {
-    return "Too many booking requests were submitted recently for this phone number. Please continue with our team on WhatsApp.";
+    return "Too many booking requests were submitted recently for this contact. Please continue with our team on WhatsApp.";
   }
-  if (raw.includes("appointment_date_out_of_range")) {
+  if (raw.includes("booking_burst_limit_exceeded")) {
+    return "Online booking volume is temporarily high. Please wait a few minutes or continue with our team on WhatsApp below.";
+  }
+  if (raw.includes("appointment_date_required") || raw.includes("appointment_date_out_of_range")) {
     return "Please choose a valid consultation date between today and 90 days ahead.";
   }
-  if (raw.includes("invalid_time_slot")) {
+  if (raw.includes("start_time_required") || raw.includes("invalid_time_slot")) {
     return "Please select an available business-hours time slot between 08:00 and 17:00 WAT.";
+  }
+  if (raw.includes("invalid_appointment_type")) {
+    return "Please select a valid consultation category from the list.";
+  }
+  if (raw.includes("invalid_meeting_location")) {
+    return "Please select a supported consultation channel (Office, Google Meet, or Phone Call).";
+  }
+  if (raw.includes("invalid_timezone")) {
+    return "Consultation timezone could not be validated. Please refresh and try again.";
   }
   if (raw.includes("phone_invalid") || raw.includes("phone_required")) {
     return "Please enter a valid reachable phone number (7 to 16 digits).";
@@ -510,7 +522,7 @@ export function BookConsultationPage() {
               </div>
 
               {lookupError && (
-                <div className="p-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs">
+                <div role="alert" className="p-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs">
                   {lookupError}
                 </div>
               )}

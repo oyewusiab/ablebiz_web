@@ -1,15 +1,16 @@
 -- ==============================================================================
--- ABLEBIZ PHASE 2A — STG-01 REMEDIATION MIGRATION
+-- ABLEBIZ PHASE 2A — STG-01 REMEDIATION MIGRATION (HARDENED)
 -- Secure Public Appointment Booking, Booking Lookup & Client Feedback RPCs
 -- Target: Staging Supabase project (lrbegezsemnxzovjpykg) ONLY during Phase 2A
 -- ==============================================================================
 -- Security Model:
---   1. NO anonymous direct table INSERT / SELECT / UPDATE / DELETE on
---      public.appointments or public.client_feedback.
+--   1. NO anonymous direct table INSERT / SELECT / UPDATE / DELETE / TRUNCATE on
+--      public.appointments or public.client_feedback; NO authenticated TRUNCATE.
 --   2. Public submissions flow strictly through validated SECURITY DEFINER RPCs
---      with fixed search_path = public, extensions.
---   3. Server-side input validation, length bounds, allowlists, duplicate
---      detection, and per-phone 24-hour rate limiting protect against spam.
+--      with fixed search_path = public, extensions, pg_temp (pg_temp pinned last).
+--   3. Server-side input validation, control-character sanitization, length
+--      bounds, allowlists, duplicate detection (phone/email/token/content),
+--      per-phone & per-email 24h rate limits, and rolling burst caps prevent abuse.
 --   4. Public feedback is forced to status = 'under_review' and
 --      is_verified = false (anonymous callers cannot self-verify/self-publish).
 --   5. Public booking lookup returns ONLY safe non-PII status metadata.
@@ -17,10 +18,24 @@
 
 begin;
 
--- 1. Defense-in-depth: revoke direct anonymous table privileges on appointments
---    and client_feedback (RLS already blocks anon; this hardens table grants too).
-revoke select, insert, update, delete, truncate on table public.appointments from anon;
-revoke select, insert, update, delete, truncate on table public.client_feedback from anon;
+-- 0. Preflight dependency check (fail-closed if Phase 9-11 tables are absent)
+do $$
+begin
+  if to_regclass('public.appointments') is null then
+    raise exception 'PREFLIGHT_FAILED: Required table public.appointments is missing.';
+  end if;
+  if to_regclass('public.client_feedback') is null then
+    raise exception 'PREFLIGHT_FAILED: Required table public.client_feedback is missing.';
+  end if;
+end $$;
+
+-- 1. Defense-in-depth: revoke direct anonymous table privileges & authenticated TRUNCATE
+revoke all on table public.appointments from anon;
+revoke all on table public.client_feedback from anon;
+revoke truncate on table public.appointments, public.client_feedback from authenticated;
+
+alter table public.appointments enable row level security;
+alter table public.client_feedback enable row level security;
 
 -- ------------------------------------------------------------------------------
 -- 2. RPC: public.ablebiz_create_public_booking
@@ -39,24 +54,26 @@ create or replace function public.ablebiz_create_public_booking(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, extensions
+set search_path = public, extensions, pg_temp
 as $$
 declare
-  v_name             text := trim(coalesce(p_client_name, ''));
-  v_phone            text := trim(coalesce(p_client_phone, ''));
+  v_name             text := trim(regexp_replace(coalesce(p_client_name, ''), '[[:cntrl:]]', '', 'g'));
+  v_phone            text := trim(regexp_replace(coalesce(p_client_phone, ''), '[[:cntrl:]]', '', 'g'));
   v_phone_digits     text;
-  v_email            text := nullif(lower(trim(coalesce(p_client_email, ''))), '');
+  v_email            text := nullif(lower(trim(regexp_replace(coalesce(p_client_email, ''), '[[:cntrl:]]', '', 'g'))), '');
   v_type_key         text := lower(trim(coalesce(p_appointment_type, 'general_advisory')));
   v_type_name        text;
   v_duration_minutes integer;
   v_location         text := lower(trim(coalesce(p_meeting_location, 'office')));
-  v_purpose          text := nullif(trim(coalesce(p_purpose, '')), '');
-  v_timezone         text := coalesce(nullif(trim(p_timezone), ''), 'Africa/Lagos');
+  v_purpose          text := nullif(trim(regexp_replace(coalesce(p_purpose, ''), '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '', 'g')), '');
+  v_timezone         text := coalesce(nullif(trim(coalesce(p_timezone, '')), ''), 'Africa/Lagos');
   v_today_lagos      date := (now() at time zone 'Africa/Lagos')::date;
   v_end_time         time;
   v_ref_code         text;
   v_booking_id       uuid;
-  v_recent_count     integer;
+  v_recent_phone_cnt integer;
+  v_recent_email_cnt integer;
+  v_recent_burst_cnt integer;
   v_try              integer := 0;
 begin
   -- Validate client name
@@ -141,12 +158,12 @@ begin
     raise exception 'purpose_too_long' using hint = 'Consultation brief must be 1,000 characters or fewer.';
   end if;
 
-  -- Validate timezone length
-  if char_length(v_timezone) > 64 then
-    v_timezone := 'Africa/Lagos';
+  -- Validate timezone against pg_timezone_names (or safe default)
+  if char_length(v_timezone) > 64 or not exists (select 1 from pg_timezone_names where name = v_timezone) then
+    raise exception 'invalid_timezone' using hint = 'Provided timezone is not recognized.';
   end if;
 
-  -- Duplicate slot protection for the same phone + date + start_time
+  -- Duplicate slot protection for the same normalized phone OR same email + date + start_time
   if exists (
     select 1
     from public.appointments a
@@ -154,21 +171,49 @@ begin
       and a.appointment_date = p_appointment_date
       and a.start_time = p_start_time
       and a.status not in ('cancelled', 'client_did_not_attend')
-      and regexp_replace(coalesce(a.client_contact_phone, ''), '[^0-9]', '', 'g') = v_phone_digits
+      and (
+        regexp_replace(coalesce(a.client_contact_phone, ''), '[^0-9]', '', 'g') = v_phone_digits
+        or (v_email is not null and lower(trim(coalesce(a.client_contact_email, ''))) = v_email)
+      )
   ) then
-    raise exception 'duplicate_booking_slot' using hint = 'A booking already exists for this phone number at the selected date and time.';
+    raise exception 'duplicate_booking_slot' using hint = 'A booking already exists for this contact at the selected date and time.';
   end if;
 
-  -- Basic spam protection: max 3 public bookings per normalized phone within 24 hours
+  -- Per-phone 24-hour anti-spam limit (max 3 public bookings per normalized phone / 24h)
   select count(*)
-  into v_recent_count
+  into v_recent_phone_cnt
   from public.appointments a
   where a.is_public_booking = true
     and a.created_at >= (now() - interval '24 hours')
     and regexp_replace(coalesce(a.client_contact_phone, ''), '[^0-9]', '', 'g') = v_phone_digits;
 
-  if v_recent_count >= 3 then
+  if v_recent_phone_cnt >= 3 then
     raise exception 'booking_rate_limit_exceeded' using hint = 'Too many bookings were submitted recently for this phone number. Please contact us on WhatsApp.';
+  end if;
+
+  -- Per-email 24-hour anti-spam limit (max 3 public bookings per normalized email / 24h)
+  if v_email is not null then
+    select count(*)
+    into v_recent_email_cnt
+    from public.appointments a
+    where a.is_public_booking = true
+      and a.created_at >= (now() - interval '24 hours')
+      and lower(trim(coalesce(a.client_contact_email, ''))) = v_email;
+
+    if v_recent_email_cnt >= 3 then
+      raise exception 'booking_rate_limit_exceeded' using hint = 'Too many bookings were submitted recently for this email address. Please contact us on WhatsApp.';
+    end if;
+  end if;
+
+  -- Global public booking burst cap (max 30 public bookings per rolling hour)
+  select count(*)
+  into v_recent_burst_cnt
+  from public.appointments a
+  where a.is_public_booking = true
+    and a.created_at >= (now() - interval '1 hour');
+
+  if v_recent_burst_cnt >= 30 then
+    raise exception 'booking_burst_limit_exceeded' using hint = 'Online booking volume is temporarily high. Please try again shortly or reach us on WhatsApp.';
   end if;
 
   -- Insert booking with server-generated unique reference code
@@ -245,7 +290,7 @@ create or replace function public.ablebiz_lookup_public_booking(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, extensions
+set search_path = public, extensions, pg_temp
 as $$
 declare
   v_ref text := upper(trim(coalesce(p_reference_code, '')));
@@ -280,7 +325,7 @@ begin
     return null;
   end if;
 
-  -- Returns ONLY safe non-PII booking status metadata (no phone/email/internal_notes)
+  -- Returns ONLY safe non-PII booking status metadata (no name/phone/email/internal_notes)
   return jsonb_build_object(
     'reference_code',   v_row.reference_code,
     'title',            v_row.service_title,
@@ -314,19 +359,22 @@ create or replace function public.ablebiz_submit_client_feedback(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, extensions
+set search_path = public, extensions, pg_temp
 as $$
 declare
-  v_comments      text := nullif(trim(coalesce(p_comments, '')), '');
-  v_client_name   text := nullif(trim(coalesce(p_client_name, '')), '');
-  v_client_phone  text := nullif(trim(coalesce(p_client_phone, '')), '');
-  v_phone_digits  text;
-  v_client_email  text := nullif(lower(trim(coalesce(p_client_email, ''))), '');
-  v_token         text := nullif(trim(coalesce(p_submission_token, '')), '');
-  v_service_label text := nullif(trim(coalesce(p_service_label, '')), '');
-  v_feedback_id   uuid;
-  v_created_at    timestamptz;
-  v_recent_count  integer;
+  v_comments          text := nullif(trim(regexp_replace(coalesce(p_comments, ''), '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '', 'g')), '');
+  v_client_name       text := nullif(trim(regexp_replace(coalesce(p_client_name, ''), '[[:cntrl:]]', '', 'g')), '');
+  v_client_phone      text := nullif(trim(regexp_replace(coalesce(p_client_phone, ''), '[[:cntrl:]]', '', 'g')), '');
+  v_phone_digits      text;
+  v_client_email      text := nullif(lower(trim(regexp_replace(coalesce(p_client_email, ''), '[[:cntrl:]]', '', 'g'))), '');
+  v_token             text := nullif(trim(coalesce(p_submission_token, '')), '');
+  v_service_label     text := nullif(trim(regexp_replace(coalesce(p_service_label, ''), '[[:cntrl:]]', '', 'g')), '');
+  v_feedback_id       uuid;
+  v_created_at        timestamptz;
+  v_recent_phone_cnt  integer;
+  v_recent_email_cnt  integer;
+  v_recent_anon_cnt   integer;
+  v_recent_global_cnt integer;
 begin
   -- Validate overall rating (mandatory 1..5)
   if p_rating is null or p_rating < 1 or p_rating > 5 then
@@ -349,7 +397,7 @@ begin
     raise exception 'recommendation_score_out_of_range' using hint = 'Recommendation score must be between 1 and 10.';
   end if;
 
-  -- Validate field lengths
+  -- Validate field lengths & token syntax
   if v_comments is not null and char_length(v_comments) > 2000 then
     raise exception 'comments_too_long' using hint = 'Feedback comments must be 2,000 characters or fewer.';
   end if;
@@ -359,8 +407,10 @@ begin
   if v_service_label is not null and char_length(v_service_label) > 120 then
     raise exception 'service_label_too_long' using hint = 'Service reference must be 120 characters or fewer.';
   end if;
-  if v_token is not null and char_length(v_token) > 120 then
-    raise exception 'submission_token_invalid' using hint = 'Submission token is too long.';
+  if v_token is not null then
+    if char_length(v_token) < 4 or char_length(v_token) > 120 or v_token !~ '^[A-Za-z0-9._-]+$' then
+      raise exception 'submission_token_invalid' using hint = 'Submission token format is invalid.';
+    end if;
   end if;
 
   -- Validate optional phone
@@ -390,16 +440,51 @@ begin
     v_token := 'pub-' || encode(gen_random_bytes(8), 'hex');
   end if;
 
-  -- Per-phone 24-hour anti-spam limit (max 3 submissions per phone per 24h)
+  -- Per-phone 24-hour anti-spam limit & 10-minute duplicate guard (even with empty comments)
   if v_phone_digits is not null then
+    if exists (
+      select 1
+      from public.client_feedback cf
+      where cf.created_at >= (now() - interval '10 minutes')
+        and cf.rating = p_rating
+        and regexp_replace(coalesce(cf.client_phone, ''), '[^0-9]', '', 'g') = v_phone_digits
+        and lower(coalesce(cf.comments, '')) = lower(coalesce(v_comments, ''))
+    ) then
+      raise exception 'duplicate_feedback_submission' using hint = 'This feedback was already submitted moments ago.';
+    end if;
+
     select count(*)
-    into v_recent_count
+    into v_recent_phone_cnt
     from public.client_feedback cf
     where cf.created_at >= (now() - interval '24 hours')
       and regexp_replace(coalesce(cf.client_phone, ''), '[^0-9]', '', 'g') = v_phone_digits;
 
-    if v_recent_count >= 3 then
+    if v_recent_phone_cnt >= 3 then
       raise exception 'feedback_rate_limit_exceeded' using hint = 'Too many feedback submissions were received recently for this phone number.';
+    end if;
+  end if;
+
+  -- Per-email 24-hour anti-spam limit & 10-minute duplicate guard
+  if v_client_email is not null then
+    if exists (
+      select 1
+      from public.client_feedback cf
+      where cf.created_at >= (now() - interval '10 minutes')
+        and cf.rating = p_rating
+        and lower(trim(coalesce(cf.client_email, ''))) = v_client_email
+        and lower(coalesce(cf.comments, '')) = lower(coalesce(v_comments, ''))
+    ) then
+      raise exception 'duplicate_feedback_submission' using hint = 'This feedback was already submitted moments ago.';
+    end if;
+
+    select count(*)
+    into v_recent_email_cnt
+    from public.client_feedback cf
+    where cf.created_at >= (now() - interval '24 hours')
+      and lower(trim(coalesce(cf.client_email, ''))) = v_client_email;
+
+    if v_recent_email_cnt >= 3 then
+      raise exception 'feedback_rate_limit_exceeded' using hint = 'Too many feedback submissions were received recently for this email address.';
     end if;
   end if;
 
@@ -415,6 +500,32 @@ begin
     ) then
       raise exception 'duplicate_feedback_submission' using hint = 'This feedback was already submitted moments ago.';
     end if;
+  end if;
+
+  -- Unidentified anonymous burst protection (prevents flooding with NULL phone & NULL email)
+  if v_phone_digits is null and v_client_email is null then
+    select count(*)
+    into v_recent_anon_cnt
+    from public.client_feedback cf
+    where cf.source = 'client_portal'
+      and cf.client_phone is null
+      and cf.client_email is null
+      and cf.created_at >= (now() - interval '15 minutes');
+
+    if v_recent_anon_cnt >= 10 then
+      raise exception 'feedback_burst_limit_exceeded' using hint = 'Too many anonymous feedback submissions were received recently. Please include your phone number or try again shortly.';
+    end if;
+  end if;
+
+  -- Global public feedback rolling 1-hour burst cap
+  select count(*)
+  into v_recent_global_cnt
+  from public.client_feedback cf
+  where cf.source = 'client_portal'
+    and cf.created_at >= (now() - interval '1 hour');
+
+  if v_recent_global_cnt >= 40 then
+    raise exception 'feedback_burst_limit_exceeded' using hint = 'Feedback submission volume is temporarily high. Please try again shortly or reach us on WhatsApp.';
   end if;
 
   -- Insert feedback with server-enforced moderation defaults (under_review, unverified)

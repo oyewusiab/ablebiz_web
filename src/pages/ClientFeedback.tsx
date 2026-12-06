@@ -18,7 +18,10 @@ function mapFeedbackError(err: any): string {
     return "Your feedback has already been submitted for this survey. Thank you!";
   }
   if (raw.includes("feedback_rate_limit_exceeded")) {
-    return "Too many feedback submissions were received recently for this phone number. Please contact us on WhatsApp if you need direct follow-up.";
+    return "Too many feedback submissions were received recently for this contact. Please contact us on WhatsApp if you need direct follow-up.";
+  }
+  if (raw.includes("feedback_burst_limit_exceeded")) {
+    return "Feedback submission volume is temporarily high. Please wait a few minutes, add your phone number, or share your feedback via WhatsApp below.";
   }
   if (raw.includes("rating_out_of_range") || raw.includes("dimension_rating_out_of_range")) {
     return "Please select valid star ratings between 1 and 5.";
@@ -28,6 +31,18 @@ function mapFeedbackError(err: any): string {
   }
   if (raw.includes("comments_too_long")) {
     return "Your comments exceed the 2,000-character limit. Please shorten your note and try again.";
+  }
+  if (raw.includes("client_name_too_long")) {
+    return "Your name must be 120 characters or fewer.";
+  }
+  if (raw.includes("service_label_too_long")) {
+    return "The service reference exceeds the maximum allowed length.";
+  }
+  if (raw.includes("submission_token_invalid")) {
+    return "This survey link token is invalid. Please open a fresh feedback page or contact us on WhatsApp.";
+  }
+  if (raw.includes("email_invalid")) {
+    return "Please enter a valid email address or leave the email field blank.";
   }
   if (raw.includes("phone_invalid")) {
     return "Please provide a valid phone number (7 to 16 digits) or leave the phone field blank.";
