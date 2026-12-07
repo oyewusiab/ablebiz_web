@@ -93,7 +93,18 @@ export function AdminDashboard() {
         supabase.from("invoices").select("id, invoice_number, total_amount, balance_due, due_date, status").neq("status", "paid"),
         canViewFinance ? supabase.from("payments").select("amount") : Promise.resolve({ data: [] }),
         canViewFinance ? supabase.from("expenses").select("amount") : Promise.resolve({ data: [] }),
-        supabase.from("activity_timeline").select("id, event_title, entity_type, created_at").order("created_at", { ascending: false }).limit(6),
+        canViewFinance
+          ? supabase
+              .from("activity_timeline")
+              .select("id, event_title, entity_type, created_at")
+              .order("created_at", { ascending: false })
+              .limit(6)
+          : supabase
+              .from("activity_timeline")
+              .select("id, event_title, entity_type, created_at")
+              .not("entity_type", "in", '("hr_compensation","hr_payroll_run","hr_staff_loan","hr_staff_benefit")')
+              .order("created_at", { ascending: false })
+              .limit(6),
       ]);
 
       // Calculate Finance Totals if allowed

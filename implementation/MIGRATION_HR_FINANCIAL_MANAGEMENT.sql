@@ -2202,4 +2202,22 @@ create policy "hr_staff_deductions_write_preparers" on public.hr_staff_deduction
   using (public.has_hr_payroll_preparer_role())
   with check (public.has_hr_payroll_preparer_role());
 
+-- 5.11 Confidentiality Guard on public.activity_timeline
+-- Prevent ordinary staff / operations_manager from seeing HR financial timeline titles
+-- (compensation changes, payroll runs, staff loans, benefits) on Dashboard activity feeds.
+alter table public.activity_timeline enable row level security;
+drop policy if exists "Active staff full access on activity_timeline" on public.activity_timeline;
+drop policy if exists "Active staff can view activity timeline" on public.activity_timeline;
+drop policy if exists "activity_timeline_select_scoped" on public.activity_timeline;
+
+create policy "activity_timeline_select_scoped" on public.activity_timeline
+  for select to authenticated
+  using (
+    public.is_active_staff()
+    and (
+      entity_type not in ('hr_compensation', 'hr_payroll_run', 'hr_staff_loan', 'hr_staff_benefit')
+      or public.has_hr_finance_read_role()
+    )
+  );
+
 commit;
