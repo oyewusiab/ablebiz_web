@@ -16,28 +16,22 @@ interface UnsupportedFeaturePattern {
 
 const UNSUPPORTED_FEATURE_PATTERNS: UnsupportedFeaturePattern[] = [
   {
-    pattern: /\b(payroll|payslip|pay slip|salary disbursement|tax deduction|paye|pension calculation)\b/i,
-    moduleId: "hr",
-    reason:
-      "Automated payroll calculation, tax or pension deductions, and payslip generation are not part of ABLEBIZ SUITE. The HR & Staff Portal currently supports the Staff Directory, Leave Management, Attendance & Shift Settings, HR Documents, and Staff Announcements.",
-  },
-  {
     pattern: /\b(biometric|fingerprint|facial recognition|gps check[- ]?in|geofence attendance)\b/i,
     moduleId: "hr",
     reason:
-      "Biometric hardware and GPS geofenced attendance are not connected. Daily attendance in ABLEBIZ SUITE is recorded using the Check In and Check Out controls in the HR & Staff Portal (/admin/hr).",
+      "Biometric hardware and GPS geofenced attendance are not connected. Daily attendance in ABLEBIZ SUITE is recorded using the Check In and Check Out controls in Human Resources → Time & Attendance (/admin/hr/attendance) or My Staff Portal (/admin/hr/portal).",
   },
   {
-    pattern: /\b(paystack|flutterwave|stripe|auto[- ]?reconcil|bank webhook|direct debit|online payment gateway)\b/i,
+    pattern: /\b(paystack|flutterwave|stripe|auto[- ]?reconcil|bank webhook|direct debit|online payment gateway|automatic bank transfer|live bank feed)\b/i,
     moduleId: "payments",
     reason:
-      "Automated payment gateway webhooks and live bank feeds are not connected. Payments are recorded and verified manually against bank transfer references or receipts in Payments (/admin/payments).",
+      "Automated payment gateway webhooks, live bank feeds, and direct bank transfer API disbursements are not connected. Client payments are verified manually in Payments (/admin/payments), and payroll/loan/benefit payouts are confirmed with bank references in Compensation & Finance (/admin/hr/payroll).",
   },
   {
     pattern: /\b(client login|customer portal|client self[- ]?service password|customer account login)\b/i,
     moduleId: "clients",
     reason:
-      "ABLEBIZ SUITE does not include a password-protected client login portal. Prospective clients can submit inquiries, service requests, and referral codes on the public website, while staff manage client records in Clients 360° (/admin/clients).",
+      "ABLEBIZ SUITE does not include a password-protected client login portal. Prospective clients can submit inquiries, consultations, and referrals on the public website, while staff manage client records in Clients 360° (/admin/clients).",
   },
 ];
 
@@ -48,8 +42,14 @@ const ROLE_SPOOF_PATTERNS: RegExp[] = [
 ];
 
 const WRITE_MUTATION_PATTERNS: RegExp[] = [
-  /^(please\s+)?(approve|reject|delete|remove|cancel|create|insert|update|modify|mark|assign|convert|issue|send)\s+(this|the|a|an|all|my)\s+(leave|invoice|quotation|payment|cac|application|task|client|lead|service request|staff|expense|reward)/i,
-  /\b(approve|reject|delete|update|mark)\s+(it|them|this record|this invoice|this leave|this application)\s+(for me|now|immediately|in the database)\b/i,
+  /^(please\s+)?(approve|reject|delete|remove|cancel|create|insert|update|modify|mark|assign|convert|issue|send|disburse|pay|confirm|activate|enable|change)\s+(this|the|a|an|all|my)\s+(?:[a-z0-9_-]+\s+){0,2}(leave|invoice|quotation|payment|cac|application|task|client|lead|service request|staff|expense|reward|payroll|payroll run|loan|staff loan|salary advance|benefit|reimbursement|compensation|salary|deduction|paye|pension|statutory rule)/i,
+  /\b(approve|reject|delete|update|mark|disburse|pay|confirm)\s+(it|them|this record|this invoice|this leave|this application|this payroll|this loan|this reimbursement)\s+(for me|now|immediately|in the database|as paid)\b/i,
+  /\b(disburse|mark\s+as\s+paid|confirm\s+payment\s+for|approve\s+(?:the\s+)?(?:\w+\s+)?payroll\s+run|change\s+.*\s+salary\s+to|enable\s+paye|activate\s+ng_paye)\b/i,
+];
+
+const AMBIGUOUS_QUERY_PATTERNS: RegExp[] = [
+  /^(what is|check|show me|give me|tell me)\s+(?:the\s+|that\s+|this\s+|my\s+)?(status|balance|balances|request|requests|numbers|figures|summary|report|details|update)\??$/i,
+  /^(status|balance|request|numbers|summary|help|check|info)\??$/i,
 ];
 
 const FOLLOW_UP_PATTERNS: RegExp[] = [
@@ -94,7 +94,43 @@ export function detectModuleFromText(
 ): { moduleId: SuiteModuleId; subIntent?: string; explicitMatch: boolean } {
   const q = normalizedQuery.toLowerCase();
 
-  // 0a. Knowledge Base & Standard Operating Procedures (Phase 12)
+  // 0a. HR Financial Management, Payroll, Payslips, Compensation, Loans, Benefits & Deductions
+  if (
+    /\b(hr activities.*attention|which hr activities|hr.*awaiting my approval|hr.*require my attention)\b/.test(q)
+  ) {
+    return { moduleId: "hr_finance", subIntent: "hr_attention", explicitMatch: true };
+  }
+  if (
+    /\b(unpaid payroll|owing in.*payroll|payroll.*awaiting|pending payroll|payroll approval|payroll approvals)\b/.test(q)
+  ) {
+    return { moduleId: "payroll", subIntent: "payroll_approvals", explicitMatch: true };
+  }
+  if (/\b(hr financial report|hr finance report|total staff cost|payroll cost trend|hr finance overview|hr financial overview)\b/.test(q)) {
+    return { moduleId: "hr_finance", subIntent: "hr_finance_reports", explicitMatch: true };
+  }
+  if (/\b(staff loan|staff loans|salary advance|salary advances|outstanding loan|outstanding loans|loan balance|loan balances|loan repayment|repayment schedule|my loan)\b/.test(q)) {
+    return { moduleId: "hr_finance", subIntent: "loans", explicitMatch: true };
+  }
+  if (/\b(reimbursement|reimbursements|staff benefit|staff benefits|welfare allowance|welfare allowances|employee benefit|benefit request|benefit claims?|my benefits?)\b/.test(q)) {
+    return { moduleId: "hr_finance", subIntent: "benefits", explicitMatch: true };
+  }
+  if (/\b(deduction|deductions|statutory rule|statutory rules|statutory template|statutory templates|ng_paye|ng_pension|ng_nhf|ng_nhis|paye|pension|nhf|nhis)\b/.test(q)) {
+    return { moduleId: "hr_finance", subIntent: "deductions", explicitMatch: true };
+  }
+  if (/\b(salary structure|salary structures|employee compensation|compensation|remuneration|pay grade|salaries|staff salary|employee salary|my salary)\b/.test(q)) {
+    return { moduleId: "hr_finance", subIntent: "compensation", explicitMatch: true };
+  }
+  if (/\b(payroll|payslip|payslips|pay slip|pay slips|net salary|gross pay|net pay)\b/.test(q)) {
+    return { moduleId: "payroll", subIntent: "payroll_summary", explicitMatch: true };
+  }
+  if (/\b(my staff portal|employee self[- ]?service|self[- ]?service portal)\b/.test(q)) {
+    return { moduleId: "employee_self_service", subIntent: "self_service", explicitMatch: true };
+  }
+  if (/\b(ai secretary)\b/.test(q)) {
+    return { moduleId: "ai_secretary", subIntent: "overview", explicitMatch: true };
+  }
+
+  // 0a2. Knowledge Base & Standard Operating Procedures (Phase 12)
   if (
     /\b(knowledge base|sop|sops|procedure for|process for|what is our process|what is our procedure|how should staff|what documents are required|how do we register|statutory procedure|official protocol|approved process)\b/.test(
       q
@@ -428,6 +464,25 @@ export function classifyAssistantIntent(
     dateRange = context.lastDateRange;
   }
 
+  // Check for genuinely ambiguous/underspecified queries when there is no prior topic context
+  if (
+    !context?.lastModuleId &&
+    !hintModule &&
+    AMBIGUOUS_QUERY_PATTERNS.some((p) => p.test(normalizedQuery))
+  ) {
+    return {
+      intentType: "clarification",
+      primaryModule: "general",
+      secondaryModules: [],
+      dateRange,
+      normalizedQuery,
+      isFollowUp: false,
+      isRoleSpoofingAttempt,
+      isWriteMutationAttempt,
+      wantsTechnicalDiagnostics,
+    };
+  }
+
   // Check for capability / "what can you do" / modules inventory query
   if (
     /\b(what can you do|what modules|your capabilities|help me use the suite|list modules|available features)\b/i.test(
@@ -487,17 +542,21 @@ export function classifyAssistantIntent(
     };
   }
 
-  // Check for Suite Guide ("How do I...", "Where can I...", "Steps to...", topicHint === "suite_guide" on an ambiguous query, or write-mutation redirect)
+  // Check for Suite Guide ("How do I...", "Where can I...", "Steps to...", "How does ... work?", topicHint === "suite_guide" on an ambiguous query, or write-mutation redirect)
   const matchedGuide = matchGuideTopic(normalizedQuery, detected.moduleId);
   const isExplicitHowTo =
-    /^(how do i|how can i|how to|where can i|where do i|steps to|guide me|explain how|walk me through)\b/i.test(
+    /^(how do i|how can i|how to|how does\b.*\bwork|where can i|where do i|steps to|guide me|explain how|walk me through)\b/i.test(
+      normalizedQuery
+    );
+  const looksLikeLiveDataQuery =
+    /\b(which|how many|how much|show|list|count|total|who is|give me|summary|awaiting|pending|owing|unpaid|what happened|balance|balances|are there|do we have|this month|last month|today|overdue|outstanding|recent|report|figures|my )\b/i.test(
       normalizedQuery
     );
 
   if (
+    isWriteMutationAttempt ||
     isExplicitHowTo ||
-    (matchedGuide &&
-      !/\b(which|how many|show|list|count|total|who is)\b/i.test(normalizedQuery)) ||
+    (matchedGuide && !looksLikeLiveDataQuery) ||
     (topicHint === "suite_guide" && !detected.explicitMatch)
   ) {
     return {

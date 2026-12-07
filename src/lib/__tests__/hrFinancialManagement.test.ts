@@ -12,10 +12,14 @@ import {
   type HrStaffLoan,
 } from "../hrFinanceEngine";
 import {
+  HR_NAVIGATION_CATEGORIES,
   canAccessHrManagementTab,
   canAccessHrManagementWorkspace,
   evaluateFinancialRequestDecisionEligibility,
+  getAllowedHrManagementTabs,
+  getAuthorizedHrCategories,
   getDefaultHrManagementTab,
+  getHrCategoryForTab,
   getHrPermissions,
 } from "../hrPermissions";
 import { isAuthSessionError } from "../hrService";
@@ -234,7 +238,8 @@ describe("HR Financial RBAC, Separation of Duties & Navigation Helpers", () => {
     // Accounts Officer: scoped Finance/Payroll tabs ONLY, NO private HR details/leave/settings
     const acc = getHrPermissions("accounts_officer");
     assert.equal(canAccessHrManagementWorkspace("accounts_officer"), true);
-    assert.equal(getDefaultHrManagementTab("accounts_officer"), "payroll");
+    assert.equal(getDefaultHrManagementTab("accounts_officer"), "finance-overview");
+    assert.equal(canAccessHrManagementTab("accounts_officer", "finance-overview"), true);
     assert.equal(canAccessHrManagementTab("accounts_officer", "payroll"), true);
     assert.equal(canAccessHrManagementTab("accounts_officer", "finance-reports"), true);
     assert.equal(canAccessHrManagementTab("accounts_officer", "directory"), false);
@@ -365,5 +370,66 @@ describe("HR Financial RBAC, Separation of Duties & Navigation Helpers", () => {
     assert.equal(isChunkLoadError(new Error("Failed to fetch dynamically imported module: /assets/SuiteApp-abc.js")), true);
     assert.equal(isChunkLoadError(new Error("ChunkLoadError: Loading chunk 4 failed")), true);
     assert.equal(isChunkLoadError(new Error("Cannot read properties of undefined")), false);
+  });
+});
+
+describe("HR Workspace — 5-Category Navigation Architecture & Role Isolation", () => {
+  it("organizes all 15 HR management sections into exactly 5 logical categories with zero duplicates", () => {
+    assert.equal(HR_NAVIGATION_CATEGORIES.length, 5);
+    assert.deepEqual(
+      HR_NAVIGATION_CATEGORIES.map((c) => c.id),
+      ["overview", "people", "finance", "time", "admin"]
+    );
+
+    const allTabs = HR_NAVIGATION_CATEGORIES.flatMap((c) => c.tabs);
+    assert.equal(allTabs.length, 15);
+    assert.equal(new Set(allTabs).size, 15);
+
+    assert.equal(getHrCategoryForTab("overview"), "overview");
+    assert.equal(getHrCategoryForTab("directory"), "people");
+    assert.equal(getHrCategoryForTab("documents"), "people");
+    assert.equal(getHrCategoryForTab("announcements"), "people");
+    assert.equal(getHrCategoryForTab("finance-overview"), "finance");
+    assert.equal(getHrCategoryForTab("payroll"), "finance");
+    assert.equal(getHrCategoryForTab("compensation"), "finance");
+    assert.equal(getHrCategoryForTab("benefits"), "finance");
+    assert.equal(getHrCategoryForTab("loans"), "finance");
+    assert.equal(getHrCategoryForTab("deductions"), "finance");
+    assert.equal(getHrCategoryForTab("finance-reports"), "finance");
+    assert.equal(getHrCategoryForTab("attendance"), "time");
+    assert.equal(getHrCategoryForTab("leave"), "time");
+    assert.equal(getHrCategoryForTab("reports"), "admin");
+    assert.equal(getHrCategoryForTab("settings"), "admin");
+  });
+
+  it("exposes strictly role-authorized categories across super_admin, admin, accounts_officer, operations_manager, and ordinary staff", () => {
+    // Super Admin: all 5 categories, all 15 tabs; Admin: all 5 categories, 14 tabs (no HR Settings policy config)
+    assert.equal(getAuthorizedHrCategories("super_admin").length, 5);
+    assert.equal(getAllowedHrManagementTabs("super_admin").length, 15);
+    assert.equal(getAuthorizedHrCategories("admin").length, 5);
+    assert.equal(getAllowedHrManagementTabs("admin").length, 14);
+    assert.equal(canAccessHrManagementTab("admin", "settings"), false);
+
+    // Accounts Officer: ONLY Compensation & Finance category (7 tabs), default = finance-overview
+    const accCats = getAuthorizedHrCategories("accounts_officer");
+    assert.deepEqual(accCats.map((c) => c.id), ["finance"]);
+    assert.deepEqual(
+      accCats[0].allowedTabs,
+      ["finance-overview", "compensation", "payroll", "benefits", "loans", "deductions", "finance-reports"]
+    );
+    assert.equal(getDefaultHrManagementTab("accounts_officer"), "finance-overview");
+
+    // Operations Manager: operational categories ONLY — ZERO finance category and NO settings
+    const opsCats = getAuthorizedHrCategories("operations_manager");
+    assert.deepEqual(opsCats.map((c) => c.id), ["overview", "people", "time", "admin"]);
+    assert.equal(opsCats.some((c) => c.id === "finance"), false);
+    assert.equal(canAccessHrManagementTab("operations_manager", "finance-overview"), false);
+    assert.equal(canAccessHrManagementTab("operations_manager", "settings"), false);
+
+    // Ordinary staff: zero management categories (self-service portal only)
+    for (const role of ["registration_officer", "client_service_officer", "marketing_officer", "viewer"] as const) {
+      assert.equal(getAuthorizedHrCategories(role).length, 0);
+      assert.equal(getAllowedHrManagementTabs(role).length, 0);
+    }
   });
 });

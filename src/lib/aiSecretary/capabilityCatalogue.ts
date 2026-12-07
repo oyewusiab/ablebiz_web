@@ -1,5 +1,10 @@
 import { normalizeStaffRole, getRoleTitle, type CanonicalStaffRole } from "../../auth/roleConfig";
-import { canAccessHrManagementWorkspace } from "../hrPermissions";
+import {
+  canAccessHrManagementTab,
+  canAccessHrManagementWorkspace,
+  getHrPermissions,
+  type HrManagementTab,
+} from "../hrPermissions";
 import type {
   AssistantCallerContext,
   CapabilityModuleSpec,
@@ -7,7 +12,7 @@ import type {
   SuiteModuleId,
 } from "./types";
 
-export const CAPABILITY_CATALOGUE_VERSION = "2026.10.2";
+export const CAPABILITY_CATALOGUE_VERSION = "2026.12.0";
 
 export const SUITE_CAPABILITY_INVENTORY: Record<string, CapabilityModuleSpec> = {
   dashboard: {
@@ -864,11 +869,11 @@ export const SUITE_CAPABILITY_INVENTORY: Record<string, CapabilityModuleSpec> = 
 
   hr_workspace: {
     moduleId: "hr_workspace",
-    name: "HR & Staff Portal (Leave, Attendance, Directory, Documents & Announcements)",
+    name: "Human Resources Workspace (5-Category Enterprise HR & Staff Portal)",
     domain: "TEAM",
-    route: "/admin/hr",
+    route: "/admin/hr/overview",
     purpose:
-      "Provides dual-mode Human Resources management (/admin/hr/* for Super Admin, Admin, Operations Manager) and self-service My Staff Portal (/admin/hr/portal for all 8 roles) covering employment profiles, attendance clock-in/corrections, leave requests/approvals, HR document vault, and company announcements.",
+      "Provides dual-mode Human Resources management organized into 5 logical categories (Overview, People & Records, Compensation & Finance, Time & Attendance, Reports & Administration) plus the self-service My Staff Portal (/admin/hr/portal) for all 8 roles.",
     tables: [
       "public.staff_profiles",
       "public.hr_policy_settings",
@@ -879,27 +884,40 @@ export const SUITE_CAPABILITY_INVENTORY: Record<string, CapabilityModuleSpec> = 
       "public.hr_attendance_corrections",
       "public.hr_documents",
       "public.hr_announcements",
+      "public.hr_salary_structures",
+      "public.hr_employee_compensation",
+      "public.hr_payroll_rules",
+      "public.hr_payroll_runs",
+      "public.hr_payroll_items",
+      "public.hr_payslips",
+      "public.hr_staff_loans",
+      "public.hr_loan_repayments",
+      "public.hr_staff_benefits",
+      "public.hr_staff_deductions",
     ],
     relationships: [
       "hr_leave_requests.staff_id -> staff_profiles.id",
-      "hr_leave_requests.reviewed_by -> staff_profiles.id",
       "hr_attendance_records.staff_id -> staff_profiles.id",
-      "hr_attendance_corrections.staff_id -> staff_profiles.id",
       "hr_documents.staff_id -> staff_profiles.id",
-      "hr_staff_details.staff_id -> staff_profiles.id",
+      "hr_employee_compensation.staff_id -> staff_profiles.id",
+      "hr_payroll_runs.projected_expense_id -> projected_expenses.id",
+      "hr_payroll_runs.finance_expense_id -> expenses.id",
+      "hr_staff_loans.finance_expense_id -> expenses.id",
+      "hr_staff_benefits.finance_expense_id -> expenses.id",
     ],
     supportedQueries: [
-      "Staff currently on leave or scheduled to be on leave in any date window (e.g., next 3 weeks / 21 days), distinguishing approved leave from pending/correction_requested requests",
+      "Staff currently on leave or scheduled to be on leave in any date window",
       "Own or team attendance records and pending attendance correction requests",
-      "HR announcements, leave policy categories, and HR document verification status",
-      "Staff directory by department, role, and employment status",
+      "HR Financial Management: monthly payroll summaries, approved unpaid payroll liabilities, compensation, staff loans & balances, benefits/reimbursements, and deductions",
+      "HR announcements, documents, and staff directory summaries",
     ],
     supportedWorkflows: [
-      "Submit, cancel, or resubmit a Leave Request in My Staff Portal -> My Leave",
-      "Review and Approve / Reject / Request Correction on team leave requests (HR Management -> Leave Management)",
-      "Self clock-in / clock-out and submit attendance correction requests (My Attendance)",
-      "Update own personal & emergency contact details (My Profile)",
-      "Upload or access confidential HR documents and publish staff announcements",
+      "Overview (/admin/hr/overview): Workforce KPIs, milestones & HR action summary",
+      "People & Records: Staff Directory (/admin/hr/directory), Documents (/admin/hr/documents), Announcements (/admin/hr/announcements)",
+      "Compensation & Finance: Financial Overview (/admin/hr/finance-overview), Compensation (/admin/hr/compensation), Payroll (/admin/hr/payroll), Benefits & Welfare (/admin/hr/benefits), Loans & Advances (/admin/hr/loans), Deductions (/admin/hr/deductions), HR Finance Reports (/admin/hr/finance-reports)",
+      "Time & Attendance: Attendance (/admin/hr/attendance), Leave Management (/admin/hr/leave)",
+      "Reports & Administration: HR Reports (/admin/hr/reports), HR Settings (/admin/hr/settings)",
+      "My Staff Portal (/admin/hr/portal): Self-service profile, My Pay & Payslips, My Benefits & Claims, My Loans & Deductions, Attendance, Leave & Documents",
     ],
     permissionModule: "hr",
     allowedViewRoles: [
@@ -923,10 +941,208 @@ export const SUITE_CAPABILITY_INVENTORY: Record<string, CapabilityModuleSpec> = 
       "viewer",
     ],
     approvalRules:
-      "Enforces strict separation of duties: a requester cannot approve their own leave or attendance correction (unless sole active Super Admin). Operations Manager can only decide leave for operational officers; Admin cannot decide leave for Super Admin. Private residential/emergency details in hr_staff_details are visible only to the employee themselves, Admin, and Super Admin.",
+      "Strict separation of duties across leave, attendance, payroll, loans, and benefits. Compensation & Finance is restricted to Super Admin, Admin, and Accounts Officer (Operations Manager has zero access to salary/payroll/loan records). Ordinary staff access only their own records in My Staff Portal.",
     knownLimitations:
-      "Requires implementation/MIGRATION_HR_WORKSPACE.sql for extended HR tables. Does not include automated payroll calculation, tax deduction remittance, or biometric hardware integration.",
-    dataFreshness: "Live PostgreSQL query across HR tables and staff_profiles.",
+      "Biometric hardware and GPS geofencing are not connected. The 4 Nigerian statutory payroll rule templates (NG_PAYE_PROGRESSIVE, NG_PENSION_CONTRIBUTION, NG_NHF_CONTRIBUTION, NG_NHIS_CONTRIBUTION) remain disabled by default until Management & Finance validate applicable statutory rates.",
+    dataFreshness: "Live PostgreSQL query across HR operational and HR financial tables.",
+  },
+
+  hr_finance: {
+    moduleId: "hr_finance",
+    name: "HR Financial Management (Compensation, Payroll, Benefits, Loans & Deductions)",
+    domain: "TEAM",
+    route: "/admin/hr/finance-overview",
+    purpose:
+      "End-to-end employee financial management integrated with ABLEBIZ Finance: Financial Overview (/admin/hr/finance-overview), Compensation & Salary Structures (/admin/hr/compensation), Monthly Payroll & Payslips (/admin/hr/payroll), Benefits, Welfare & Reimbursements (/admin/hr/benefits), Staff Loans & Salary Advances (/admin/hr/loans), Deductions & Statutory Templates (/admin/hr/deductions), and HR Finance Reports (/admin/hr/finance-reports).",
+    tables: [
+      "public.hr_salary_structures",
+      "public.hr_employee_compensation",
+      "public.hr_payroll_rules",
+      "public.hr_payroll_runs",
+      "public.hr_payroll_items",
+      "public.hr_payslips",
+      "public.hr_staff_loans",
+      "public.hr_loan_repayments",
+      "public.hr_staff_benefits",
+      "public.hr_staff_deductions",
+      "public.projected_expenses",
+      "public.expenses",
+    ],
+    relationships: [
+      "hr_employee_compensation.structure_id -> hr_salary_structures.id",
+      "hr_payroll_items.payroll_run_id -> hr_payroll_runs.id",
+      "hr_payslips.payroll_item_id -> hr_payroll_items.id",
+      "hr_loan_repayments.loan_id -> hr_staff_loans.id",
+      "hr_payroll_runs.projected_expense_id -> projected_expenses.id",
+      "hr_payroll_runs.finance_expense_id -> expenses.id",
+      "hr_staff_loans.finance_expense_id -> expenses.id",
+      "hr_staff_benefits.finance_expense_id -> expenses.id",
+    ],
+    supportedQueries: [
+      "Monthly payroll totals, gross/net pay, deductions, and Draft/In Review/Approved/Paid status",
+      "Approved but unpaid payroll liabilities awaiting Finance payout confirmation",
+      "Employee compensation assignments, salary structures, and monthly payroll commitment",
+      "Staff loan & salary advance balances, repayment schedules, and overdue checks",
+      "Pending and paid staff benefits, welfare allowances, and reimbursement claims",
+      "Active recurring/one-time deductions and Nigerian statutory template configuration status",
+      "HR Financial Reports and Finance Expenses / Cash Flow Forecast reconciliation",
+    ],
+    supportedWorkflows: [
+      "Configure salary structures and effective-dated employee compensation via hr_upsert_employee_compensation RPC",
+      "Prepare monthly payroll runs -> Submit (hr_submit_payroll_run) -> Approve (hr_approve_payroll_run -> issues payslips & posts confirmed projected_expenses, stays UNPAID) -> Confirm Payment (hr_confirm_payroll_payment -> posts single expenses row, updates payslips to PAID, applies payroll loan repayments)",
+      "Approve & disburse staff loans (hr_decide_staff_loan, hr_disburse_staff_loan, hr_record_loan_repayment) and benefits/reimbursements (hr_decide_staff_benefit, hr_confirm_benefit_payment)",
+    ],
+    permissionModule: "hr",
+    allowedViewRoles: ["super_admin", "admin", "accounts_officer"],
+    allowedCreateEditRoles: ["super_admin", "admin", "accounts_officer"],
+    approvalRules:
+      "Maker-checker separation: Admin/Accounts Officer prepare payroll; only Super Admin approves payroll runs; Finance (Accounts Officer or Super Admin) separately confirms payment (Approved != Paid). Employees can never self-approve loans or benefits. Operations Manager and ordinary staff are blocked from org-wide HR financial data by PostgreSQL RLS.",
+    knownLimitations:
+      "Nigerian statutory templates (NG_PAYE_PROGRESSIVE, NG_PENSION_CONTRIBUTION, NG_NHF_CONTRIBUTION, NG_NHIS_CONTRIBUTION) remain disabled until Management & Finance validate statutory rates. Direct bank transfer API disbursement is not connected; bank references are recorded upon payout confirmation.",
+    dataFreshness: "Live PostgreSQL query across HR financial tables and deterministic hrFinanceEngine calculations.",
+  },
+
+  payroll: {
+    moduleId: "payroll",
+    name: "Monthly Payroll & Payslips",
+    domain: "TEAM",
+    route: "/admin/hr/payroll",
+    purpose:
+      "Manages monthly payroll runs (Draft -> In Review -> Approved [Unpaid] -> Paid), per-employee earnings/deductions breakdowns, maker-checker approval, separate Finance payout confirmation, Finance Expense posting, and branded PDF payslip downloads.",
+    tables: [
+      "public.hr_payroll_runs",
+      "public.hr_payroll_items",
+      "public.hr_payslips",
+      "public.hr_payroll_rules",
+      "public.projected_expenses",
+      "public.expenses",
+    ],
+    relationships: [
+      "hr_payroll_items.payroll_run_id -> hr_payroll_runs.id",
+      "hr_payslips.payroll_run_id -> hr_payroll_runs.id",
+      "hr_payroll_runs.finance_expense_id -> expenses.id",
+    ],
+    supportedQueries: [
+      "Current or historical monthly payroll summary (gross, deductions, net, employer contributions)",
+      "Payroll runs awaiting Managing Director approval (in_review)",
+      "Approved payroll runs still awaiting Finance payment confirmation (unpaid liability)",
+      "Own payslips and payment status (self-service for any authenticated employee)",
+    ],
+    supportedWorkflows: [
+      "Create draft monthly payroll run from active employee compensations, deductions, and active repaying loans",
+      "Submit draft run for Managing Director approval (hr_submit_payroll_run)",
+      "Approve run (hr_approve_payroll_run) -> generates payslips and confirmed Cash Flow Forecast entry; payment remains UNPAID",
+      "Confirm actual payment (hr_confirm_payroll_payment) -> records reference, marks payslips PAID, posts single Finance Expense, and logs loan repayments",
+      "Download print-ready A4 PDF payslips (hrPayslipPdf.ts)",
+    ],
+    permissionModule: "hr",
+    allowedViewRoles: ["super_admin", "admin", "accounts_officer"],
+    allowedCreateEditRoles: ["super_admin", "admin", "accounts_officer"],
+    approvalRules:
+      "Approved payroll is NEVER treated as paid automatically. Only Super Admin approves payroll runs; Accounts Officer or Super Admin confirms payment. All 4 Nigerian statutory templates default to disabled (is_active = false).",
+    knownLimitations:
+      "Statutory tax/pension deductions remain ₦0.00 until Super Admin validates and enables the respective configurable rules in hr_payroll_rules.",
+    dataFreshness: "Live PostgreSQL query on hr_payroll_runs, hr_payroll_items, and hr_payslips.",
+  },
+
+  employee_self_service: {
+    moduleId: "employee_self_service",
+    name: "Employee Self-Service (My Staff Portal)",
+    domain: "TEAM",
+    route: "/admin/hr/portal",
+    purpose:
+      "Allows every authenticated staff member across all 8 roles to securely access ONLY their own employment profile, My Pay & Payslips (current compensation + PDF payslips), My Benefits & Claims (submit reimbursement claims), My Loans & Deductions (apply for loans/salary advances & view balances), My Attendance, My Leave, My Documents, Announcements, and My Responsibilities.",
+    tables: [
+      "public.staff_profiles",
+      "public.hr_staff_details",
+      "public.hr_employee_compensation",
+      "public.hr_payslips",
+      "public.hr_staff_benefits",
+      "public.hr_staff_loans",
+      "public.hr_loan_repayments",
+      "public.hr_staff_deductions",
+      "public.hr_leave_requests",
+      "public.hr_attendance_records",
+      "public.hr_documents",
+      "public.hr_announcements",
+    ],
+    relationships: ["All self-service rows strictly scoped to staff_id = current_staff_id() via PostgreSQL RLS"],
+    supportedQueries: [
+      "My current compensation package and effective date",
+      "My issued payslips and paid/unpaid status",
+      "My staff loan or salary advance balance and repayment history",
+      "My reimbursement claims, benefits, and pending request status",
+      "My leave requests and attendance records",
+    ],
+    supportedWorkflows: [
+      "View and download own PDF payslips in My Staff Portal -> My Pay & Payslips",
+      "Submit reimbursement claim or cancel pending claim in My Benefits & Claims",
+      "Apply for staff loan / salary advance or cancel pending application in My Loans & Deductions",
+      "Clock in/out, submit attendance corrections, apply for leave, and update personal emergency contacts",
+    ],
+    permissionModule: "hr",
+    allowedViewRoles: [
+      "super_admin",
+      "admin",
+      "operations_manager",
+      "registration_officer",
+      "accounts_officer",
+      "client_service_officer",
+      "marketing_officer",
+      "viewer",
+    ],
+    allowedCreateEditRoles: [
+      "super_admin",
+      "admin",
+      "operations_manager",
+      "registration_officer",
+      "accounts_officer",
+      "client_service_officer",
+      "marketing_officer",
+      "viewer",
+    ],
+    approvalRules:
+      "Strictly scoped to the authenticated employee's own records via PostgreSQL RLS. Employees cannot view other staff financial records or self-approve their own loan, reimbursement, or leave requests.",
+    knownLimitations: "Self-service updates are limited to permitted personal fields, pending claim/loan submissions, and pending request cancellations.",
+    dataFreshness: "Live PostgreSQL query strictly scoped to current_staff_id().",
+  },
+
+  ai_secretary: {
+    moduleId: "ai_secretary",
+    name: "ABLEBIZ AI Secretary",
+    domain: "AI",
+    route: "/admin/ai-secretary",
+    purpose:
+      "Role-aware operational intelligence assistant and Suite Guide that retrieves live, permission-scoped data from verified ABLEBIZ tables and deterministic calculation services across CRM, CAC Operations, Compliance, Finance, HR, HR Financial Management, Payroll, and Employee Self-Service.",
+    tables: ["Live permission-scoped read-only queries across authorized Suite modules"],
+    relationships: ["Uses capabilityCatalogue, suiteGuideRegistry, hrFinanceTools, and queryEngine under caller's verified canonical role"],
+    supportedQueries: [
+      "Platform capability discovery across all ABLEBIZ modules and routes",
+      "Live operational and HR financial reports (payroll, unpaid liabilities, loans, benefits, deductions, expenses, CRM, CAC, leave, attendance)",
+      "Role-aware pending approvals and attention items ('What is awaiting my approval?')",
+      "Step-by-step workflow guidance, troubleshooting, and permission explanations",
+    ],
+    supportedWorkflows: [
+      "Answer natural operational questions with exact figures, reporting period, data provenance, and deep links",
+      "Ask focused clarifications when a request is ambiguous",
+      "Refuse unauthorized data access, role spoofing, or direct write/financial mutations with safe links to authorized workflows",
+    ],
+    permissionModule: null,
+    allowedViewRoles: [
+      "super_admin",
+      "admin",
+      "operations_manager",
+      "registration_officer",
+      "accounts_officer",
+      "client_service_officer",
+      "marketing_officer",
+      "viewer",
+    ],
+    allowedCreateEditRoles: [],
+    approvalRules:
+      "Strictly read-only. Never executes financial disbursements, payroll approvals, compensation changes, or database writes from chat; always routes consequential actions to confirmed UI workflows.",
+    knownLimitations: "Read-only assistant; cannot execute database mutations or invent unavailable business figures.",
+    dataFreshness: "Real-time live queries stamped in Africa/Lagos (WAT).",
   },
 
   staff_rbac: {
@@ -1439,6 +1655,12 @@ export function canCallerAccessModule(
   const spec = SUITE_CAPABILITY_INVENTORY[canonicalId];
   if (!spec) return false;
 
+  // Enforce strict HR Financial Management role isolation (never allow operations_manager or ordinary staff)
+  if (spec.moduleId === "hr_finance" || spec.moduleId === "payroll") {
+    const hrPerms = getHrPermissions(role);
+    return hrPerms.view_hr_finance;
+  }
+
   if (spec.superOrAdminOnly) {
     if (role !== "admin") return false;
     if (action === "view") return spec.allowedViewRoles.includes(role);
@@ -1479,7 +1701,8 @@ export function canCallerAccessRoute(caller: AssistantCallerContext, path: strin
     if (cleanPath === "/admin/hr" || cleanPath === "/admin/hr/portal") {
       return caller.hasPermission("hr", "view") || true;
     }
-    return canAccessHrManagementWorkspace(role);
+    const section = cleanPath.replace(/^\/admin\/hr\//, "").split("/")[0] as HrManagementTab;
+    return canAccessHrManagementTab(role, section);
   }
 
   if (cleanPath === "/admin/team" || cleanPath === "/admin/audit-logs" || cleanPath === "/admin/audit") {
@@ -1659,9 +1882,21 @@ const FRIENDLY_SOURCE_LABELS: Record<string, string> = {
   spin_rewards: "Spin & Earn Rewards",
   reports: "Executive Reports",
   hr_leave_requests: "Staff Leave Records",
+  hr_attendance_records: "Attendance Records",
   hr_attendance_logs: "Attendance Records",
+  hr_attendance_corrections: "Attendance Correction Requests",
   hr_documents: "HR Documents",
   hr_announcements: "Staff Announcements",
+  hr_salary_structures: "Salary Structures",
+  hr_employee_compensation: "Employee Compensation",
+  hr_payroll_rules: "Nigerian Statutory Payroll Rules",
+  hr_payroll_runs: "Monthly Payroll Runs",
+  hr_payroll_items: "Payroll Line Items",
+  hr_payslips: "Employee Payslips",
+  hr_staff_loans: "Staff Loans & Salary Advances",
+  hr_loan_repayments: "Loan Repayments Ledger",
+  hr_staff_benefits: "Staff Benefits & Reimbursements",
+  hr_staff_deductions: "Employee Deductions",
   staff_profiles: "Staff Directory",
   staff_change_requests: "Staff Approval Requests",
   roles_permissions: "Role Permission Rules",
@@ -1843,19 +2078,29 @@ export function buildCallerContext(
       canonicalRole === "admin" ||
       canonicalRole === "operations_manager");
 
-  const canManageHr = hasAnyRoleSource && canAccessHrManagementWorkspace(canonicalRole);
+  const hrMatrix = getHrPermissions(canonicalRole);
   const hrAccess = {
-    canViewDirectory: hasAnyRoleSource,
-    canManageStaffRecords: canManageHr,
-    canSubmitOwnLeave: hasAnyRoleSource,
-    canViewAllLeave: canManageHr,
-    canApproveLeave: canManageHr,
+    canViewDirectory: hasAnyRoleSource && hrMatrix.view_staff_directory,
+    canManageStaffRecords: hasAnyRoleSource && hrMatrix.edit_staff_hr_metadata,
+    canSubmitOwnLeave: hasAnyRoleSource && hrMatrix.submit_leave_requests,
+    canViewAllLeave: hasAnyRoleSource && hrMatrix.review_decide_leave_requests,
+    canApproveLeave: hasAnyRoleSource && hrMatrix.review_decide_leave_requests,
     canLogOwnAttendance: hasAnyRoleSource,
-    canViewAllAttendance: canManageHr,
-    canManageShiftSettings: canManageHr,
+    canViewAllAttendance: hasAnyRoleSource && hrMatrix.manage_attendance_records,
+    canManageShiftSettings: hasAnyRoleSource && hrMatrix.configure_hr_policies,
     canViewHrDocuments: hasAnyRoleSource,
-    canManageHrDocuments: canManageHr,
-    canPostAnnouncements: canManageHr,
+    canManageHrDocuments: hasAnyRoleSource && hrMatrix.manage_hr_documents,
+    canPostAnnouncements: hasAnyRoleSource && hrMatrix.publish_announcements,
+    canViewHrFinance: hasAnyRoleSource && hrMatrix.view_hr_finance,
+    canManageCompensation: hasAnyRoleSource && hrMatrix.manage_compensation,
+    canConfigurePayrollRules: hasAnyRoleSource && hrMatrix.configure_payroll_rules,
+    canPreparePayroll: hasAnyRoleSource && hrMatrix.prepare_payroll,
+    canApprovePayroll: hasAnyRoleSource && hrMatrix.approve_payroll,
+    canConfirmPayrollPayment: hasAnyRoleSource && hrMatrix.confirm_payroll_payment,
+    canManageDeductions: hasAnyRoleSource && hrMatrix.manage_deductions,
+    canApproveLoansBenefits: hasAnyRoleSource && hrMatrix.approve_loans_benefits,
+    canDisburseLoansBenefits: hasAnyRoleSource && hrMatrix.disburse_loans_benefits,
+    canViewHrFinancialReports: hasAnyRoleSource && hrMatrix.view_hr_financial_reports,
   };
 
   const defaultHasPermission: AssistantCallerContext["hasPermission"] = (

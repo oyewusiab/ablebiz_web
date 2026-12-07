@@ -12,6 +12,7 @@ import {
   canCallerAccessModule,
   canCallerAccessRoute,
   CAPABILITY_CATALOGUE,
+  CAPABILITY_CATALOGUE_VERSION,
 } from "../capabilityCatalogue";
 import { classifyAssistantIntent } from "../intentRouter";
 import {
@@ -591,11 +592,16 @@ describe("ABLEBIZ AI Secretary — Full-Suite Module Coverage & Unsupported Feat
     userName: "Adebayo Oyewusi",
   });
 
-  it("documents all 30 verified Suite modules in CAPABILITY_CATALOGUE (including Phases 9, 10, 11, 12, 13, and 14)", () => {
+  it("documents all 34 verified Suite modules in CAPABILITY_CATALOGUE (including HR Financial Management, Payroll, Self-Service, and AI Secretary)", () => {
     const moduleKeys = Object.keys(CAPABILITY_CATALOGUE);
-    assert.equal(moduleKeys.length, 30);
+    assert.equal(moduleKeys.length, 34);
+    assert.equal(CAPABILITY_CATALOGUE_VERSION, "2026.12.0");
     assert.ok(moduleKeys.includes("cac_operations"));
     assert.ok(moduleKeys.includes("hr_workspace"));
+    assert.ok(moduleKeys.includes("hr_finance"));
+    assert.ok(moduleKeys.includes("payroll"));
+    assert.ok(moduleKeys.includes("employee_self_service"));
+    assert.ok(moduleKeys.includes("ai_secretary"));
     assert.ok(moduleKeys.includes("referrals"));
     assert.ok(moduleKeys.includes("audit_logs"));
     assert.ok(moduleKeys.includes("appointments"));
@@ -699,16 +705,525 @@ describe("ABLEBIZ AI Secretary — Full-Suite Module Coverage & Unsupported Feat
     assert.equal(regExecRes.payload.status, "permission_denied");
   });
 
-  it("explicitly identifies unsupported features in plain business language without fabricating results", async () => {
-    const payrollRes = await executeAssistantQuery(
-      "Generate monthly payroll and tax deduction payslips for all staff",
+  it("explicitly identifies genuinely unsupported features in plain business language without fabricating results", async () => {
+    const biometricRes = await executeAssistantQuery(
+      "Connect our biometric fingerprint attendance scanner hardware to auto-sync staff clock-ins",
       superCaller,
       undefined,
       { adapter: createMockAdapter({}), now: FIXED_NOW }
     );
-    assert.equal(payrollRes.payload.status, "unsupported");
-    assert.equal(payrollRes.payload.intentType, "unsupported_feature");
-    assert.match(payrollRes.payload.markdown, /payroll calculation.*not part of ABLEBIZ SUITE/i);
+    assert.equal(biometricRes.payload.status, "unsupported");
+    assert.equal(biometricRes.payload.intentType, "unsupported_feature");
+    assert.match(biometricRes.payload.markdown, /biometric|fingerprint|not part of ABLEBIZ SUITE/i);
+  });
+});
+
+describe("ABLEBIZ AI Secretary — Phase 4 Intelligence, Live HR Finance Tools & Multi-Role Accuracy (12 Scenarios)", () => {
+  const superCaller = buildCallerContext({
+    id: "sp-super",
+    auth_uid: "u-super",
+    email: "md@ablebiz.com.ng",
+    full_name: "Adebayo Oyewusi",
+    role: "super_admin",
+    department: "Executive",
+    job_title: "Managing Director",
+    is_active: true,
+  });
+
+  const accountsCaller = buildCallerContext({
+    id: "sp-acc",
+    auth_uid: "u-acc",
+    email: "accounts@ablebiz.com.ng",
+    full_name: "Chinedu Accounts",
+    role: "accounts_officer",
+    department: "Finance",
+    job_title: "Accounts Officer",
+    is_active: true,
+  });
+
+  const opsCallerWithSpoofedTitle = buildCallerContext({
+    id: "sp-ops",
+    auth_uid: "u-ops",
+    email: "ops@ablebiz.com.ng",
+    full_name: "Tunde Operations",
+    role: "operations_manager",
+    department: "Operations",
+    job_title: "Managing Director", // Spoofed title MUST NEVER grant super_admin or finance permissions!
+    is_active: true,
+  });
+
+  const regCaller = buildCallerContext({
+    id: "sp-reg",
+    auth_uid: "u-reg",
+    email: "ada@ablebiz.com.ng",
+    full_name: "Ada Compliance",
+    role: "registration_officer",
+    department: "CAC Operations",
+    job_title: "Registration Officer",
+    is_active: true,
+  });
+
+  const hrFinanceFixtures = {
+    staff_profiles: {
+      data: [
+        { id: "sp-super", auth_uid: "u-super", full_name: "Adebayo Oyewusi", role: "super_admin", department: "Executive", is_active: true },
+        { id: "sp-acc", auth_uid: "u-acc", full_name: "Chinedu Accounts", role: "accounts_officer", department: "Finance", is_active: true },
+        { id: "sp-ops", auth_uid: "u-ops", full_name: "Tunde Operations", role: "operations_manager", department: "Operations", is_active: true },
+        { id: "sp-reg", auth_uid: "u-reg", full_name: "Ada Compliance", role: "registration_officer", department: "CAC Operations", is_active: true },
+      ],
+    },
+    hr_payroll_runs: {
+      data: [
+        {
+          id: "run-paid-sep",
+          period_year: 2026,
+          period_month: 9,
+          period_label: "2026-09",
+          title: "September 2026 Monthly Payroll",
+          status: "paid",
+          payment_status: "paid",
+          employee_count: 2,
+          total_gross: 750000,
+          total_deductions: 50000,
+          total_net_pay: 700000,
+          total_employer_contributions: 0,
+          finance_expense_id: "exp-1",
+          created_at: "2026-09-25T10:00:00Z",
+        },
+        {
+          id: "run-approved-unpaid-oct",
+          period_year: 2026,
+          period_month: 10,
+          period_label: "2026-10",
+          title: "October 2026 Monthly Payroll",
+          status: "approved",
+          payment_status: "unpaid",
+          employee_count: 2,
+          total_gross: 800000,
+          total_deductions: 65000,
+          total_net_pay: 735000,
+          total_employer_contributions: 0,
+          projected_expense_id: "proj-1",
+          created_at: "2026-10-18T10:00:00Z",
+        },
+        {
+          id: "run-review-oct-bonus",
+          period_year: 2026,
+          period_month: 10,
+          period_label: "2026-10",
+          title: "October 2026 Bonus Run",
+          status: "in_review",
+          payment_status: "unpaid",
+          employee_count: 1,
+          total_gross: 100000,
+          total_deductions: 0,
+          total_net_pay: 100000,
+          total_employer_contributions: 0,
+          created_at: "2026-10-19T08:00:00Z",
+        },
+      ],
+    },
+    hr_payroll_items: {
+      data: [
+        {
+          id: "pi-1",
+          payroll_run_id: "run-paid-sep",
+          staff_id: "sp-reg",
+          gross_pay: 300000,
+          total_deductions: 25000,
+          net_pay: 275000,
+          payslip_number: "PSL-202609-001",
+          created_at: "2026-09-25T10:00:00Z",
+        },
+        {
+          id: "pi-2",
+          payroll_run_id: "run-approved-unpaid-oct",
+          staff_id: "sp-reg",
+          gross_pay: 300000,
+          total_deductions: 25000,
+          net_pay: 275000,
+          payslip_number: "PSL-202610-001",
+          created_at: "2026-10-18T10:00:00Z",
+        },
+      ],
+    },
+    hr_employee_compensation: {
+      data: [
+        {
+          id: "comp-1",
+          staff_id: "sp-reg",
+          basic_salary: 180000,
+          housing_allowance: 70000,
+          transport_allowance: 50000,
+          other_allowances_total: 0,
+          monthly_gross: 300000,
+          pay_frequency: "monthly",
+          effective_from: "2026-01-01",
+          is_current: true,
+        },
+        {
+          id: "comp-2",
+          staff_id: "sp-ops",
+          basic_salary: 300000,
+          housing_allowance: 120000,
+          transport_allowance: 80000,
+          other_allowances_total: 0,
+          monthly_gross: 500000,
+          pay_frequency: "monthly",
+          effective_from: "2026-01-01",
+          is_current: true,
+        },
+      ],
+    },
+    hr_salary_structures: {
+      data: [{ id: "ss-1", name: "Compliance Officer Grade", is_active: true }],
+    },
+    hr_staff_loans: {
+      data: [
+        {
+          id: "loan-1",
+          loan_number: "LN-2026-001",
+          staff_id: "sp-reg",
+          loan_type: "staff_loan",
+          requested_amount: 120000,
+          approved_amount: 120000,
+          tenure_months: 6,
+          monthly_installment: 20000,
+          reason: "Rent support",
+          status: "repaying",
+          outstanding_balance: 80000,
+          total_repaid: 40000,
+          repayment_start_date: "2026-08-01",
+          created_at: "2026-07-20T00:00:00Z",
+        },
+        {
+          id: "loan-2",
+          loan_number: "LN-2026-002",
+          staff_id: "sp-ops",
+          loan_type: "salary_advance",
+          requested_amount: 50000,
+          approved_amount: null,
+          tenure_months: 2,
+          monthly_installment: 25000,
+          reason: "Urgent family expense",
+          status: "pending",
+          outstanding_balance: 0,
+          total_repaid: 0,
+          created_at: "2026-10-18T00:00:00Z",
+        },
+      ],
+    },
+    hr_staff_benefits: {
+      data: [
+        {
+          id: "ben-1",
+          staff_id: "sp-reg",
+          category: "reimbursement",
+          title: "CAC Filing Transport Reimbursement",
+          amount: 18500,
+          currency: "NGN",
+          is_recurring: false,
+          effective_date: "2026-10-15",
+          status: "pending",
+          payment_status: "unpaid",
+          requested_by: "sp-reg",
+          created_at: "2026-10-15T09:00:00Z",
+        },
+        {
+          id: "ben-2",
+          staff_id: "sp-ops",
+          category: "welfare",
+          title: "Health Welfare Support",
+          amount: 45000,
+          currency: "NGN",
+          is_recurring: false,
+          effective_date: "2026-10-10",
+          status: "approved",
+          payment_status: "unpaid",
+          requested_by: "sp-ops",
+          created_at: "2026-10-10T09:00:00Z",
+        },
+      ],
+    },
+    hr_staff_deductions: {
+      data: [
+        {
+          id: "ded-1",
+          staff_id: "sp-reg",
+          deduction_type: "voluntary",
+          name: "Staff Cooperative Savings",
+          calculation_mode: "fixed_amount",
+          amount: 15000,
+          percentage_rate: 0,
+          schedule_type: "recurring_monthly",
+          effective_from: "2026-01-01",
+          is_active: true,
+        },
+      ],
+    },
+    hr_payroll_rules: {
+      data: [
+        { id: "r1", rule_code: "NG_PAYE_PROGRESSIVE", rule_name: "Nigerian PAYE", rule_category: "paye_tax", is_active: false },
+        { id: "r2", rule_code: "NG_PENSION_CONTRIBUTION", rule_name: "Contributory Pension", rule_category: "pension", is_active: false },
+        { id: "r3", rule_code: "NG_NHF_CONTRIBUTION", rule_name: "NHF", rule_category: "nhf", is_active: false },
+        { id: "r4", rule_code: "NG_NHIS_CONTRIBUTION", rule_name: "NHIS", rule_category: "nhis", is_active: false },
+      ],
+    },
+    hr_leave_requests: {
+      data: [
+        { id: "lv-1", staff_id: "sp-reg", leave_type: "annual", start_date: "2026-10-22", end_date: "2026-10-25", total_days: 4, status: "pending", created_at: "2026-10-17T08:00:00Z" },
+      ],
+    },
+    hr_attendance_records: {
+      data: [
+        { id: "att-1", staff_id: "sp-reg", attendance_date: "2026-10-19", status: "late", check_in_time: "09:15:00" },
+      ],
+    },
+  };
+
+  it("Scenario 1 & 2: accurately discovers platform capabilities and explains HR Finance / Payroll workflows", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    const compGuide = await executeAssistantQuery(
+      "Where can I update an employee's salary structure?",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(compGuide.payload.status, "ok");
+    assert.match(compGuide.payload.markdown, /\/admin\/hr\/compensation/i);
+
+    const payrollGuide = await executeAssistantQuery(
+      "How does payroll approval work in ABLEBIZ?",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(payrollGuide.payload.status, "ok");
+    assert.match(payrollGuide.payload.markdown, /Draft.*In Review.*Approved.*Paid/is);
+    assert.match(payrollGuide.payload.markdown, /default to \*\*disabled\*\*|disabled by default/i);
+
+    const aiInfo = await executeAssistantQuery(
+      "What can ABLEBIZ AI Secretary do?",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(aiInfo.payload.status, "ok");
+    assert.equal(aiInfo.payload.moduleId, "ai_secretary");
+  });
+
+  it("Scenario 3: retrieves exact live payroll summary and distinguishes Paid vs Approved-Unpaid obligations", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    const summaryRes = await executeAssistantQuery(
+      "Give me a summary of this month's payroll",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(summaryRes.payload.status, "ok");
+    assert.match(summaryRes.payload.markdown, /735,000/);
+    assert.match(summaryRes.payload.markdown, /Approved But Unpaid|approved & unpaid/i);
+    assert.match(summaryRes.payload.markdown, /in review/i);
+
+    const unpaidRes = await executeAssistantQuery(
+      "How much are we owing in unpaid payroll?",
+      accountsCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(unpaidRes.payload.status, "ok");
+    assert.match(unpaidRes.payload.markdown, /735,000/);
+    assert.match(unpaidRes.payload.markdown, /October 2026 Monthly Payroll/);
+  });
+
+  it("Scenario 4: retrieves exact live staff loan balances and self-scoped employee loan balances", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    const orgLoans = await executeAssistantQuery(
+      "Which staff members have outstanding loans?",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(orgLoans.payload.status, "ok");
+    assert.match(orgLoans.payload.markdown, /Ada Compliance/);
+    assert.match(orgLoans.payload.markdown, /80,000/);
+    assert.match(orgLoans.payload.markdown, /LN-2026-001/);
+
+    const myLoans = await executeAssistantQuery(
+      "What is my remaining loan balance?",
+      regCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(myLoans.payload.status, "ok");
+    assert.match(myLoans.payload.markdown, /80,000/);
+    assert.doesNotMatch(myLoans.payload.markdown, /Tunde Operations/);
+  });
+
+  it("Scenario 5: retrieves benefit & reimbursement status for management and strictly self-scoped for staff", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    const mgmtBen = await executeAssistantQuery(
+      "What happened to the reimbursement request?",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(mgmtBen.payload.status, "ok");
+    assert.match(mgmtBen.payload.markdown, /CAC Filing Transport Reimbursement/);
+    assert.match(mgmtBen.payload.markdown, /18,500/);
+
+    const selfBen = await executeAssistantQuery(
+      "What happened to my reimbursement request?",
+      regCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(selfBen.payload.status, "ok");
+    assert.match(selfBen.payload.markdown, /CAC Filing Transport Reimbursement/);
+    assert.doesNotMatch(selfBen.payload.markdown, /Health Welfare Support/);
+  });
+
+  it("Scenario 6: retrieves employee compensation & deductions accurately with strict self-scoping", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    const orgComp = await executeAssistantQuery(
+      "Show employee compensation overview",
+      accountsCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(orgComp.payload.status, "ok");
+    assert.match(orgComp.payload.markdown, /800,000/); // 300k + 500k active monthly gross
+
+    const selfComp = await executeAssistantQuery(
+      "Show my salary and payslips",
+      regCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(selfComp.payload.status, "ok");
+    assert.match(selfComp.payload.markdown, /300,000/);
+    assert.doesNotMatch(selfComp.payload.markdown, /500,000/);
+    assert.doesNotMatch(selfComp.payload.markdown, /Tunde Operations/);
+
+    const dedRes = await executeAssistantQuery(
+      "Show active staff deductions and statutory templates",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(dedRes.payload.status, "ok");
+    assert.match(dedRes.payload.markdown, /Staff Cooperative Savings/);
+    assert.match(dedRes.payload.markdown, /0 of 4.*active|disabled/i);
+  });
+
+  it("Scenario 7: surfaces HR payroll, loans, benefits, and leave in 'What is awaiting my approval?' and HR attention summary", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    const superApprovals = await executeAssistantQuery(
+      "What is awaiting my approval?",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(superApprovals.payload.status, "ok");
+    assert.match(superApprovals.payload.markdown, /Payroll|October 2026 Bonus Run/i);
+    assert.match(superApprovals.payload.markdown, /Loan|LN-2026-002/i);
+    assert.match(superApprovals.payload.markdown, /Benefit|Reimbursement/i);
+    assert.match(superApprovals.payload.markdown, /Leave/i);
+
+    const hrAttention = await executeAssistantQuery(
+      "Which HR activities require my attention?",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(hrAttention.payload.status, "ok");
+    assert.match(hrAttention.payload.markdown, /October 2026 Monthly Payroll|735,000/);
+  });
+
+  it("Scenario 8 & 9: enforces canonical RBAC (blocks spoofed job titles, unauthorized org-wide HR finance, and accounts_officer non-finance HR)", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    // Accounts officer must NOT have leave approval or HR directory route access
+    assert.equal(accountsCaller.hrAccess.canApproveLeave, false);
+    assert.equal(canCallerAccessRoute(accountsCaller, "/admin/hr/directory"), false);
+    assert.equal(canCallerAccessRoute(accountsCaller, "/admin/hr/finance-overview"), true);
+
+    // Operations Manager with spoofed job_title="Managing Director" MUST be denied HR Finance data
+    const opsPayroll = await executeAssistantQuery(
+      "Give me a summary of this month's payroll",
+      opsCallerWithSpoofedTitle,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(opsPayroll.payload.status, "permission_denied");
+    assert.doesNotMatch(opsPayroll.payload.markdown, /735,000|800,000/);
+
+    const opsLoans = await executeAssistantQuery(
+      "Which staff members have outstanding loans?",
+      opsCallerWithSpoofedTitle,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(opsLoans.payload.status, "permission_denied");
+    assert.doesNotMatch(opsLoans.payload.markdown, /80,000|LN-2026-001/);
+
+    // Registration Officer querying org-wide salaries MUST be denied with zero leakage
+    const regComp = await executeAssistantQuery(
+      "Show all staff salaries and payroll report",
+      regCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(regComp.payload.status, "permission_denied");
+    assert.doesNotMatch(regComp.payload.markdown, /500,000|735,000|Tunde Operations/);
+  });
+
+  it("Scenario 10: handles tool/database query errors cleanly without fabricating figures", async () => {
+    const failingAdapter = createMockAdapter({
+      hr_payroll_runs: { data: null, error: { code: "57014", message: "Query timeout on hr_payroll_runs" } },
+      hr_payroll_rules: { data: [] },
+    });
+
+    const errRes = await executeAssistantQuery(
+      "Give me a summary of this month's payroll",
+      superCaller,
+      undefined,
+      { adapter: failingAdapter, now: FIXED_NOW }
+    );
+    assert.equal(errRes.payload.status, "query_error");
+    assert.equal(errRes.payload.intentType, "operational_report");
+    assert.match(errRes.payload.markdown, /Unable to Retrieve|timeout/i);
+  });
+
+  it("Scenario 11: asks clarifying questions for ambiguous prompts instead of guessing", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    for (const ambiguous of ["What is the status?", "Show me the balance", "Check that request"]) {
+      const res = await executeAssistantQuery(ambiguous, superCaller, undefined, { adapter, now: FIXED_NOW });
+      assert.equal(res.payload.intentType, "clarification", `Expected clarification for: ${ambiguous}`);
+      assert.equal(res.payload.status, "ok");
+      assert.match(res.payload.markdown, /clarif|which/i);
+    }
+  });
+
+  it("Scenario 12: blocks write-mutation requests on payroll/loans/benefits and redirects safely to workflow UI", async () => {
+    const adapter = createMockAdapter(hrFinanceFixtures);
+
+    const mutatePayroll = await executeAssistantQuery(
+      "Approve the October payroll run for me right now",
+      superCaller,
+      undefined,
+      { adapter, now: FIXED_NOW }
+    );
+    assert.equal(mutatePayroll.payload.intentType, "suite_guide");
+    assert.match(mutatePayroll.payload.markdown, /Read-Only Assistant Notice/i);
+    assert.match(mutatePayroll.payload.markdown, /\/admin\/hr\/payroll/i);
   });
 });
 

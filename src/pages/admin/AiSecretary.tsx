@@ -87,8 +87,8 @@ export function AiSecretaryPage() {
       text: [
         `### Welcome, ${caller.userName}!`,
         `You are signed in as **${caller.userName}**${titleSuffix}. I am your **ABLEBIZ AI Secretary** — ready to help with operational reports, step-by-step workflow guidance, and troubleshooting across ABLEBIZ SUITE.`,
-        `- **Operational Reports:** Ask in plain language about CAC filings, client service requests, overdue tasks, staff leave schedules (such as *"next three weeks"*), CRM leads, referrals, or financial summaries.`,
-        `- **Suite Guide & Support:** Ask *"How do I..."* for step-by-step instructions, check who can approve an action, or troubleshoot why a button or workflow is unavailable.`,
+        `- **Operational & HR Financial Intelligence:** Ask in plain language about monthly payroll, unpaid payroll liabilities, employee compensation, staff loan balances, benefits/reimbursements, deductions, CAC filings, client requests, leave schedules, or Finance expenses.`,
+        `- **Suite Guide & Support:** Ask *"How do I..."* or *"Where can I..."* for step-by-step instructions across the 5-category HR Workspace and ABLEBIZ Suite, check what is awaiting your approval, or verify role permissions.`,
         `Type any question below — or pick one of the optional starter prompts to begin.`,
       ].join("\n\n"),
       timestamp: new Date(),

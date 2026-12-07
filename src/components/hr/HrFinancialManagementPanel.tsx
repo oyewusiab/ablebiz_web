@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -6,10 +6,14 @@ import {
   Building2,
   Calculator,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   CreditCard,
   Download,
   FileSpreadsheet,
   FileText,
+  Filter,
   Gift,
   HeartHandshake,
   History,
@@ -17,6 +21,7 @@ import {
   MinusCircle,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   ShieldCheck,
   Wallet,
@@ -32,6 +37,7 @@ import {
 import {
   buildHrFinancialSummary,
   formatNgn,
+  roundMoney,
   type HrEmployeeCompensation,
   type HrPayrollRule,
   type HrPayrollRun,
@@ -61,11 +67,14 @@ import {
 } from "../../lib/hrFinanceService";
 import { downloadPayslipPdf } from "../../lib/hrPayslipPdf";
 import { HrSessionExpiredError, isAuthSessionError } from "../../lib/hrService";
+import { HrFinancialOverviewView } from "./HrFinancialOverviewView";
+import { HrFinancialReportsView } from "./HrFinancialReportsView";
 
 interface Props {
   profile: StaffProfile;
   staffList: StaffProfile[];
   activeTab: HrManagementTab;
+  onNavigateTab?: (tab: HrManagementTab) => void;
   onSessionExpired: () => void;
 }
 
@@ -88,6 +97,7 @@ export function HrFinancialManagementPanel({
   profile,
   staffList,
   activeTab,
+  onNavigateTab,
   onSessionExpired,
 }: Props) {
   const perms = useMemo(() => getHrPermissions(profile.role), [profile.role]);
@@ -98,6 +108,32 @@ export function HrFinancialManagementPanel({
   const [submitting, setSubmitting] = useState(false);
   const loadSeqRef = useRef(0);
   const mountedRef = useRef(true);
+
+  // Search, filter & UX state across all HR Financial sections
+  const [compSearch, setCompSearch] = useState("");
+  const [compDeptFilter, setCompDeptFilter] = useState("all");
+  const [compSort, setCompSort] = useState<"name" | "gross_desc" | "effective_desc">("name");
+  const [payrollStatusFilter, setPayrollStatusFilter] = useState("all");
+  const [payrollItemSearch, setPayrollItemSearch] = useState("");
+  const [benefitSearch, setBenefitSearch] = useState("");
+  const [benefitCatFilter, setBenefitCatFilter] = useState("all");
+  const [benefitStatusFilter, setBenefitStatusFilter] = useState("all");
+  const [loanSearch, setLoanSearch] = useState("");
+  const [loanStatusFilter, setLoanStatusFilter] = useState("all");
+  const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
+  const [dedSearch, setDedSearch] = useState("");
+  const [dedTypeFilter, setDedTypeFilter] = useState("all");
+  const [dedScheduleFilter, setDedScheduleFilter] = useState("all");
+  const [dedStatusFilter, setDedStatusFilter] = useState("all");
+
+  // Consequential action confirmation dialog
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    tone: "primary" | "danger" | "amber";
+    onConfirm: () => Promise<void>;
+  } | null>(null);
 
   // Sub-views & modals
   const [selectedRunId, setSelectedRunId] = useState<string>("");
@@ -274,6 +310,113 @@ export function HrFinancialManagementPanel({
     if (!selectedRun || !bundle) return [];
     return bundle.payslips.filter((p) => p.payroll_run_id === selectedRun.id);
   }, [selectedRun, bundle]);
+
+  const compDepartments = useMemo(() => {
+    const set = new Set<string>();
+    activeComps.forEach((c) => {
+      if (c.staff?.department) set.add(c.staff.department);
+    });
+    return Array.from(set).sort();
+  }, [activeComps]);
+
+  const filteredActiveComps = useMemo(() => {
+    const q = compSearch.trim().toLowerCase();
+    const list = activeComps.filter((c) => {
+      const matchesSearch =
+        !q ||
+        (c.staff?.full_name || "").toLowerCase().includes(q) ||
+        (c.staff?.department || "").toLowerCase().includes(q) ||
+        (c.structure?.code || "").toLowerCase().includes(q) ||
+        (c.structure?.name || "").toLowerCase().includes(q);
+      const matchesDept = compDeptFilter === "all" || c.staff?.department === compDeptFilter;
+      return matchesSearch && matchesDept;
+    });
+    return [...list].sort((a, b) => {
+      if (compSort === "gross_desc") return Number(b.monthly_gross) - Number(a.monthly_gross);
+      if (compSort === "effective_desc") return (b.effective_from || "").localeCompare(a.effective_from || "");
+      return (a.staff?.full_name || "").localeCompare(b.staff?.full_name || "");
+    });
+  }, [activeComps, compSearch, compDeptFilter, compSort]);
+
+  const activeStaffWithoutComp = useMemo(() => {
+    const compIds = new Set(activeComps.map((c) => c.staff_id));
+    return staffList.filter((s) => s.is_active && !compIds.has(s.id));
+  }, [activeComps, staffList]);
+
+  const filteredPayrollRuns = useMemo(() => {
+    const runs = bundle?.payrollRuns || [];
+    if (payrollStatusFilter === "all") return runs;
+    return runs.filter((r) => r.status === payrollStatusFilter);
+  }, [bundle?.payrollRuns, payrollStatusFilter]);
+
+  const filteredRunItems = useMemo(() => {
+    const q = payrollItemSearch.trim().toLowerCase();
+    if (!q) return selectedRunItems;
+    return selectedRunItems.filter(
+      (i) =>
+        (i.staff?.full_name || "").toLowerCase().includes(q) ||
+        (i.staff?.department || "").toLowerCase().includes(q)
+    );
+  }, [selectedRunItems, payrollItemSearch]);
+
+  const filteredBenefits = useMemo(() => {
+    const q = benefitSearch.trim().toLowerCase();
+    return (bundle?.benefits || []).filter((b) => {
+      const matchesQ =
+        !q ||
+        (b.staff?.full_name || "").toLowerCase().includes(q) ||
+        (b.title || "").toLowerCase().includes(q) ||
+        (b.receipt_reference || "").toLowerCase().includes(q);
+      const matchesCat = benefitCatFilter === "all" || b.category === benefitCatFilter;
+      const matchesStatus = benefitStatusFilter === "all" || b.status === benefitStatusFilter;
+      return matchesQ && matchesCat && matchesStatus;
+    });
+  }, [bundle?.benefits, benefitSearch, benefitCatFilter, benefitStatusFilter]);
+
+  const filteredLoans = useMemo(() => {
+    const q = loanSearch.trim().toLowerCase();
+    return (bundle?.loans || []).filter((l) => {
+      const matchesQ =
+        !q ||
+        (l.loan_number || "").toLowerCase().includes(q) ||
+        (l.staff?.full_name || "").toLowerCase().includes(q) ||
+        (l.reason || "").toLowerCase().includes(q);
+      const matchesStatus = loanStatusFilter === "all" || l.status === loanStatusFilter;
+      return matchesQ && matchesStatus;
+    });
+  }, [bundle?.loans, loanSearch, loanStatusFilter]);
+
+  const isLoanOverdue = useCallback(
+    (loan: HrStaffLoan): boolean => {
+      if (!["disbursed", "repaying"].includes(loan.status)) return false;
+      if (Number(loan.outstanding_balance || 0) <= 0) return false;
+      const todayIso = new Date().toISOString().slice(0, 10);
+      if (!loan.repayment_start_date || loan.repayment_start_date > todayIso) return false;
+      const thirtyFiveDaysAgo = new Date(Date.now() - 35 * 86400 * 1000).toISOString().slice(0, 10);
+      const repayments = (bundle?.loanRepayments || []).filter((r) => r.loan_id === loan.id);
+      if (repayments.length === 0) return loan.repayment_start_date <= thirtyFiveDaysAgo;
+      const latest = repayments.reduce((m, r) => (r.repayment_date > m ? r.repayment_date : m), "");
+      return latest < thirtyFiveDaysAgo;
+    },
+    [bundle?.loanRepayments]
+  );
+
+  const filteredDeductions = useMemo(() => {
+    const q = dedSearch.trim().toLowerCase();
+    return (bundle?.deductions || []).filter((d) => {
+      const matchesQ =
+        !q ||
+        (d.staff?.full_name || "").toLowerCase().includes(q) ||
+        (d.name || "").toLowerCase().includes(q);
+      const matchesType = dedTypeFilter === "all" || d.deduction_type === dedTypeFilter;
+      const matchesSched = dedScheduleFilter === "all" || d.schedule_type === dedScheduleFilter;
+      const matchesStatus =
+        dedStatusFilter === "all" ||
+        (dedStatusFilter === "active" && d.is_active) ||
+        (dedStatusFilter === "inactive" && !d.is_active);
+      return matchesQ && matchesType && matchesSched && matchesStatus;
+    });
+  }, [bundle?.deductions, dedSearch, dedTypeFilter, dedScheduleFilter, dedStatusFilter]);
 
   const clearAlerts = () => {
     setError("");
@@ -728,22 +871,38 @@ export function HrFinancialManagementPanel({
       )}
 
       {/* ==================================================================== */}
+      {/* TAB 0: HR FINANCIAL OVERVIEW (EXECUTIVE LANDING PAGE)                */}
+      {/* ==================================================================== */}
+      {activeTab === "finance-overview" && bundle && summary && (
+        <HrFinancialOverviewView
+          profile={profile}
+          staffList={staffList}
+          bundle={bundle}
+          summary={summary}
+          perms={perms}
+          loading={loading}
+          onRefresh={loadFinanceData}
+          onNavigateTab={onNavigateTab}
+        />
+      )}
+
+      {/* ==================================================================== */}
       {/* TAB 1: EMPLOYEE COMPENSATION & SALARY STRUCTURES                     */}
       {/* ==================================================================== */}
       {activeTab === "compensation" && bundle && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
             <div>
-              <h2 className="text-base font-bold text-[#0A2558]">Employee Compensation &amp; Salary Structures</h2>
+              <h2 className="text-base font-extrabold text-[#0A2558]">Employee Compensation &amp; Salary Structures</h2>
               <p className="text-xs text-slate-500">
-                Effective-dated remuneration records with full immutable compensation history.
+                Salary structures, remuneration components, effective dates, and immutable historical salary change auditability.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={loadFinanceData}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                 Refresh
@@ -753,7 +912,7 @@ export function HrFinancialManagementPanel({
                   <button
                     type="button"
                     onClick={() => setShowStructModal(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
                   >
                     <Building2 className="h-3.5 w-3.5" />
                     New Salary Structure
@@ -761,7 +920,7 @@ export function HrFinancialManagementPanel({
                   <button
                     type="button"
                     onClick={() => setShowCompModal(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738]"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738] cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Set / Revise Compensation
@@ -771,42 +930,134 @@ export function HrFinancialManagementPanel({
             </div>
           </div>
 
-          {/* Salary Structures Strip */}
-          {bundle.salaryStructures.length > 0 && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {bundle.salaryStructures.map((st) => (
-                <div key={st.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <span className="rounded bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0A2558]">
-                      {st.code}
-                    </span>
-                    <span className="text-[10px] font-semibold text-slate-400">{st.currency}</span>
-                  </div>
-                  <p className="mt-2 text-xs font-bold text-slate-900">{st.name}</p>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Basic: {formatNgn(st.default_basic_salary)} • Housing: {formatNgn(st.default_housing_allowance)} • Transport: {formatNgn(st.default_transport_allowance)}
-                  </p>
-                </div>
-              ))}
+          {/* Compensation KPI Strip */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Monthly Gross Commitment</span>
+              <p className="mt-1.5 text-lg font-extrabold text-[#0A2558]">{formatNgn(summary?.activeMonthlyPayrollCommitment)}</p>
+              <p className="text-[11px] text-slate-500">{activeComps.length} configured staff</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Salary Structures</span>
+              <p className="mt-1.5 text-lg font-extrabold text-slate-900">{bundle.salaryStructures.length}</p>
+              <p className="text-[11px] text-slate-500">Reusable pay-grade templates</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Unconfigured Active Staff</span>
+              <p className={`mt-1.5 text-lg font-extrabold ${activeStaffWithoutComp.length > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                {activeStaffWithoutComp.length}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                {activeStaffWithoutComp.length > 0 ? "Missing compensation assignment" : "All active staff configured"}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Historical Revisions</span>
+              <p className="mt-1.5 text-lg font-extrabold text-slate-900">
+                {bundle.compensations.filter((c) => !c.is_current).length}
+              </p>
+              <p className="text-[11px] text-slate-500">Preserved for audit trail</p>
+            </div>
+          </div>
+
+          {activeStaffWithoutComp.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+                <span>
+                  <strong>{activeStaffWithoutComp.length} active employee(s)</strong> do not yet have a compensation record:{" "}
+                  {activeStaffWithoutComp.slice(0, 4).map((s) => s.full_name).join(", ")}
+                  {activeStaffWithoutComp.length > 4 ? ` +${activeStaffWithoutComp.length - 4} more` : ""}.
+                </span>
+              </div>
+              {perms.manage_compensation && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCompForm((f) => ({ ...f, staff_id: activeStaffWithoutComp[0].id }));
+                    setShowCompModal(true);
+                  }}
+                  className="rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  Assign Next Staff
+                </button>
+              )}
             </div>
           )}
 
-          {/* Active Employee Compensation Table */}
+          {/* Salary Structures Strip */}
+          {bundle.salaryStructures.length > 0 && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {bundle.salaryStructures.map((st) => {
+                const defaultGross = roundMoney(
+                  Number(st.default_basic_salary || 0) +
+                    Number(st.default_housing_allowance || 0) +
+                    Number(st.default_transport_allowance || 0)
+                );
+                return (
+                  <div key={st.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+                    <div className="flex items-center justify-between">
+                      <span className="rounded bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0A2558]">
+                        {st.code}
+                      </span>
+                      <span className="text-[11px] font-extrabold text-[#0A2558]">{formatNgn(defaultGross)}</span>
+                    </div>
+                    <p className="mt-2 text-xs font-bold text-slate-900">{st.name}</p>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Basic: {formatNgn(st.default_basic_salary)} • Housing: {formatNgn(st.default_housing_allowance)} • Transport: {formatNgn(st.default_transport_allowance)}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active Employee Compensation Table with Search/Filter/Sort */}
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
-            <div className="border-b border-slate-100 px-5 py-3.5 flex items-center justify-between">
+            <div className="border-b border-slate-100 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Current Employee Remuneration ({activeComps.length})
+                Current Employee Remuneration ({filteredActiveComps.length} of {activeComps.length})
               </h3>
-              <span className="text-xs font-bold text-[#0A2558]">
-                Monthly Commitment: {formatNgn(summary?.activeMonthlyPayrollCommitment)}
-              </span>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="search"
+                    value={compSearch}
+                    onChange={(e) => setCompSearch(e.target.value)}
+                    placeholder="Search staff or grade..."
+                    className="h-8 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs outline-none focus:border-[#0A2558]"
+                  />
+                </div>
+                <select
+                  aria-label="Filter compensation by department"
+                  value={compDeptFilter}
+                  onChange={(e) => setCompDeptFilter(e.target.value)}
+                  className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">All Departments</option>
+                  {compDepartments.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Sort compensation records"
+                  value={compSort}
+                  onChange={(e) => setCompSort(e.target.value as any)}
+                  className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="name">Sort: Name</option>
+                  <option value="gross_desc">Sort: Highest Gross</option>
+                  <option value="effective_desc">Sort: Latest Effective</option>
+                </select>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-100 bg-slate-50/80 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="px-4 py-3">Employee</th>
-                    <th className="px-4 py-3">Structure</th>
+                    <th className="px-4 py-3">Structure &amp; Eligibility</th>
                     <th className="px-4 py-3 text-right">Basic</th>
                     <th className="px-4 py-3 text-right">Housing</th>
                     <th className="px-4 py-3 text-right">Transport</th>
@@ -817,27 +1068,41 @@ export function HrFinancialManagementPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {activeComps.length === 0 ? (
+                  {filteredActiveComps.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
-                        No employee compensation records configured yet.
+                        {activeComps.length === 0
+                          ? "No employee compensation records configured yet. Click 'Set / Revise Compensation' to assign pay components."
+                          : "No compensation records match your current search or department filter."}
                       </td>
                     </tr>
                   ) : (
-                    activeComps.map((c) => (
+                    filteredActiveComps.map((c) => (
                       <tr key={c.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3">
                           <div className="font-bold text-slate-900">{c.staff?.full_name || "Staff"}</div>
                           <div className="text-[11px] text-slate-500">{c.staff?.department || "—"}</div>
                         </td>
                         <td className="px-4 py-3">
-                          {c.structure ? (
-                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                              {c.structure.code}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">Custom</span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1">
+                            {c.structure ? (
+                              <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                                {c.structure.code}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Custom</span>
+                            )}
+                            {c.bonus_eligible && (
+                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">
+                                BONUS
+                              </span>
+                            )}
+                            {c.commission_eligible && (
+                              <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700">
+                                COMM
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right font-medium">{formatNgn(c.basic_salary)}</td>
                         <td className="px-4 py-3 text-right text-slate-600">{formatNgn(c.housing_allowance)}</td>
@@ -867,7 +1132,7 @@ export function HrFinancialManagementPanel({
                                 });
                                 setShowCompModal(true);
                               }}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-[#0A2558] hover:bg-slate-50"
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-bold text-[#0A2558] hover:bg-slate-50 cursor-pointer"
                             >
                               Revise
                             </button>
@@ -884,14 +1149,19 @@ export function HrFinancialManagementPanel({
           {/* Historical Revisions */}
           {bundle.compensations.some((c) => !c.is_current) && (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-              <div className="flex items-center gap-2 mb-3">
-                <History className="h-4 w-4 text-slate-500" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Compensation Change History</h3>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <History className="h-4 w-4 text-slate-500" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Compensation Audit History ({bundle.compensations.filter((c) => !c.is_current).length})
+                  </h3>
+                </div>
+                <span className="text-[11px] text-slate-400">Immutable historical salary snapshots</span>
               </div>
               <div className="divide-y divide-slate-100 text-xs">
                 {bundle.compensations
                   .filter((c) => !c.is_current)
-                  .slice(0, 15)
+                  .slice(0, 20)
                   .map((h) => (
                     <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                       <div>
@@ -947,16 +1217,37 @@ export function HrFinancialManagementPanel({
           {/* Payroll Runs List */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Payroll Periods</h3>
-              {bundle.payrollRuns.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-400">No payroll runs prepared yet.</p>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Payroll Periods ({filteredPayrollRuns.length})
+                </h3>
+                <select
+                  aria-label="Filter payroll runs by status"
+                  value={payrollStatusFilter}
+                  onChange={(e) => setPayrollStatusFilter(e.target.value)}
+                  className="h-7 rounded-lg border border-slate-200 bg-slate-50 px-2 text-[11px] font-semibold text-slate-700"
+                >
+                  <option value="all">All</option>
+                  <option value="draft">Draft</option>
+                  <option value="in_review">In Review</option>
+                  <option value="approved">Approved</option>
+                  <option value="paid">Paid</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+              {filteredPayrollRuns.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-400">
+                  {bundle.payrollRuns.length === 0
+                    ? "No payroll runs prepared yet."
+                    : "No payroll runs match the selected status."}
+                </p>
               ) : (
-                bundle.payrollRuns.map((run) => (
+                filteredPayrollRuns.map((run) => (
                   <button
                     key={run.id}
                     type="button"
                     onClick={() => setSelectedRunId(run.id)}
-                    className={`w-full rounded-xl border p-3 text-left transition ${
+                    className={`w-full rounded-xl border p-3 text-left transition cursor-pointer ${
                       selectedRun?.id === run.id
                         ? "border-[#0A2558] bg-blue-50/50 ring-1 ring-[#0A2558]/20"
                         : "border-slate-200 hover:bg-slate-50"
@@ -993,6 +1284,63 @@ export function HrFinancialManagementPanel({
                 </div>
               ) : (
                 <>
+                  {/* 4-Stage Visual Payroll Progress & Next Required Action Banner */}
+                  {selectedRun.status !== "cancelled" && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 text-[10px]">
+                        {[
+                          { key: "draft", label: "1. Draft" },
+                          { key: "in_review", label: "2. In Review" },
+                          { key: "approved", label: "3. Approved (Unpaid)" },
+                          { key: "paid", label: "4. Paid & Posted" },
+                        ].map((stage, idx) => {
+                          const order = ["draft", "in_review", "approved", "paid"];
+                          const curIdx = order.indexOf(selectedRun.status);
+                          const isDone = curIdx > idx || (selectedRun.status === "paid" && idx === 3);
+                          const isCur = curIdx === idx && selectedRun.status !== "paid";
+                          return (
+                            <div
+                              key={stage.key}
+                              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-bold border ${
+                                isDone
+                                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                  : isCur
+                                  ? "bg-[#0A2558] border-[#0A2558] text-white"
+                                  : "bg-white border-slate-200 text-slate-400"
+                              }`}
+                            >
+                              {isDone ? <CheckCircle2 className="h-3 w-3 shrink-0" /> : <Clock className="h-3 w-3 shrink-0" />}
+                              <span className="truncate">{stage.label}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-slate-700">
+                        <strong className="text-[#0A2558]">Next Required Action:</strong>{" "}
+                        {selectedRun.status === "draft"
+                          ? "Review included employees and deductions below, then click 'Submit for Approval' to route to the Managing Director."
+                          : selectedRun.status === "in_review"
+                          ? "Awaiting Managing Director (Super Admin) approval. Approval locks items, generates payslips, and posts a confirmed liability to Finance Cash Flow Forecast (remains UNPAID)."
+                          : selectedRun.status === "approved"
+                          ? "Payroll is APPROVED but UNPAID. Finance (Accounts Officer or Super Admin) must separately confirm bank payout and enter the payment reference to post the Finance Expense."
+                          : `Payroll payment confirmed on ${selectedRun.paid_at?.slice(0, 10) || "record"} (Ref: ${selectedRun.payment_reference || "—"}). Payslips updated to PAID and single Finance Expense posted.`}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Validation & Exception Alerts */}
+                  {(activeStaffWithoutComp.length > 0 || selectedRunItems.some((i) => !i.is_included)) && selectedRun.status === "draft" && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-[11px] text-amber-950 flex flex-wrap items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+                      <span>
+                        <strong>Validation Notice:</strong>{" "}
+                        {activeStaffWithoutComp.length > 0 && `${activeStaffWithoutComp.length} active staff member(s) have no compensation record and were not added. `}
+                        {selectedRunItems.filter((i) => !i.is_included).length > 0 &&
+                          `${selectedRunItems.filter((i) => !i.is_included).length} employee(s) currently excluded from this run.`}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1006,6 +1354,7 @@ export function HrFinancialManagementPanel({
                       </div>
                       <p className="mt-1 text-[11px] text-slate-500">
                         Period: {selectedRun.period_label} • Pay Date: {selectedRun.pay_date || "—"} • Prepared by: {selectedRun.preparer?.full_name || "Staff"}
+                        {selectedRun.approver?.full_name && ` • Approved by: ${selectedRun.approver.full_name}`}
                         {selectedRun.payment_reference && ` • Ref: ${selectedRun.payment_reference}`}
                       </p>
                       {selectedRun.finance_expense_id && (
@@ -1022,14 +1371,22 @@ export function HrFinancialManagementPanel({
                       )}
                     </div>
 
-                    {/* Workflow Action Buttons */}
+                    {/* Workflow Action Buttons (With Consequential Action Confirmation) */}
                     <div className="flex flex-wrap items-center gap-2">
                       {selectedRun.status === "draft" && perms.prepare_payroll && (
                         <button
                           type="button"
                           disabled={submitting}
-                          onClick={() => handleSubmitRun(selectedRun)}
-                          className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                          onClick={() =>
+                            setPendingConfirm({
+                              title: `Submit ${selectedRun.period_label} Payroll for Approval?`,
+                              message: `This routes ${selectedRun.employee_count} included employee(s) totaling ${formatNgn(selectedRun.total_net_pay)} net pay to the Managing Director for review. No payments or Finance expenses are posted yet.`,
+                              confirmLabel: "Submit for Approval",
+                              tone: "amber",
+                              onConfirm: () => handleSubmitRun(selectedRun),
+                            })
+                          }
+                          className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
                         >
                           Submit for Approval
                         </button>
@@ -1038,8 +1395,16 @@ export function HrFinancialManagementPanel({
                         <button
                           type="button"
                           disabled={submitting}
-                          onClick={() => handleApproveRun(selectedRun)}
-                          className="rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738] disabled:opacity-50"
+                          onClick={() =>
+                            setPendingConfirm({
+                              title: `Approve ${selectedRun.period_label} Payroll Run?`,
+                              message: `Approving locks ${selectedRun.employee_count} payroll line(s) (${formatNgn(selectedRun.total_net_pay)} net), generates employee payslips, and records a confirmed salary liability in Cash Flow Forecast. Payment status will remain UNPAID until Finance separately confirms payout.`,
+                              confirmLabel: "Approve Payroll (Mark Unpaid)",
+                              tone: "primary",
+                              onConfirm: () => handleApproveRun(selectedRun),
+                            })
+                          }
+                          className="rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738] disabled:opacity-50 cursor-pointer"
                         >
                           Approve Payroll (Mark Unpaid)
                         </button>
@@ -1049,7 +1414,7 @@ export function HrFinancialManagementPanel({
                           type="button"
                           disabled={submitting}
                           onClick={() => setPayRunModal(selectedRun)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
                         >
                           <CreditCard className="h-3.5 w-3.5" />
                           Confirm Payment &amp; Post Expense
@@ -1059,8 +1424,16 @@ export function HrFinancialManagementPanel({
                         <button
                           type="button"
                           disabled={submitting}
-                          onClick={() => handleCancelRun(selectedRun)}
-                          className="rounded-xl border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                          onClick={() =>
+                            setPendingConfirm({
+                              title: `Cancel ${selectedRun.period_label} Payroll Run?`,
+                              message: `Cancelling marks this payroll run as cancelled and voids any unpaid cash-flow forecast entry. Paid runs can never be cancelled.`,
+                              confirmLabel: "Cancel Payroll Run",
+                              tone: "danger",
+                              onConfirm: () => handleCancelRun(selectedRun),
+                            })
+                          }
+                          className="rounded-xl border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
                         >
                           Cancel Run
                         </button>
@@ -1088,6 +1461,23 @@ export function HrFinancialManagementPanel({
                     </div>
                   </div>
 
+                  {/* Search Employee Payroll Lines */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Employee Breakdown ({filteredRunItems.length} of {selectedRunItems.length})
+                    </span>
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="search"
+                        value={payrollItemSearch}
+                        onChange={(e) => setPayrollItemSearch(e.target.value)}
+                        placeholder="Filter employee..."
+                        className="h-8 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs outline-none focus:border-[#0A2558]"
+                      />
+                    </div>
+                  </div>
+
                   {/* Per-Employee Payroll Items */}
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
                     <table className="w-full text-left text-xs">
@@ -1103,12 +1493,16 @@ export function HrFinancialManagementPanel({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {selectedRunItems.map((item) => {
+                        {filteredRunItems.map((item) => {
                           const slip = selectedRunPayslips.find((p) => p.payroll_item_id === item.id);
                           return (
                             <tr key={item.id} className={!item.is_included ? "bg-slate-50/80 opacity-60" : ""}>
                               <td className="px-3 py-2.5">
                                 <div className="font-bold text-slate-900">{item.staff?.full_name || "Staff"}</div>
+                                <div className="text-[10px] text-slate-400">
+                                  {item.staff?.department || "Operations"}
+                                  {item.loan_deductions_total > 0 && ` • Loan Ded: ${formatNgn(item.loan_deductions_total)}`}
+                                </div>
                                 {!item.is_included && (
                                   <div className="text-[10px] text-red-600">Excluded: {item.exclusion_reason || "Excluded"}</div>
                                 )}
@@ -1133,7 +1527,7 @@ export function HrFinancialManagementPanel({
                                         setError(err?.message || "Could not toggle employee inclusion.");
                                       }
                                     }}
-                                    className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                                    className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
                                   >
                                     {item.is_included ? "Exclude" : "Include"}
                                   </button>
@@ -1141,7 +1535,7 @@ export function HrFinancialManagementPanel({
                                   <button
                                     type="button"
                                     onClick={() => downloadPayslipPdf(slip)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-bold text-[#0A2558] hover:bg-blue-100"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-bold text-[#0A2558] hover:bg-blue-100 cursor-pointer"
                                   >
                                     <Download className="h-3 w-3" />
                                     Payslip PDF
@@ -1170,16 +1564,16 @@ export function HrFinancialManagementPanel({
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
             <div>
-              <h2 className="text-base font-bold text-[#0A2558]">Staff Benefits, Welfare Allowances &amp; Reimbursements</h2>
+              <h2 className="text-base font-extrabold text-[#0A2558]">Staff Benefits, Welfare Allowances &amp; Reimbursements</h2>
               <p className="text-xs text-slate-500">
-                Approve bonuses, medical/welfare benefits, and employee reimbursement claims with strict maker-checker &amp; separate Finance payment confirmation.
+                Manage benefit categories, employee applications, eligibility notes, maker-checker approvals, and separate Finance payout confirmations.
               </p>
             </div>
             {perms.manage_compensation && (
               <button
                 type="button"
                 onClick={() => setShowBenefitModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738] cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Grant Benefit / Bonus
@@ -1187,13 +1581,89 @@ export function HrFinancialManagementPanel({
             )}
           </div>
 
+          {/* Benefits KPI Strip */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Pending Approval</span>
+              <p className="mt-1.5 text-lg font-extrabold text-amber-800">
+                {bundle.benefits.filter((b) => b.status === "pending").length}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                {formatNgn(bundle.benefits.filter((b) => b.status === "pending").reduce((s, b) => s + Number(b.amount || 0), 0))}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Approved &amp; Unpaid</span>
+              <p className="mt-1.5 text-lg font-extrabold text-blue-900">
+                {bundle.benefits.filter((b) => b.status === "approved" && b.payment_status === "unpaid").length}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                {formatNgn(bundle.benefits.filter((b) => b.status === "approved" && b.payment_status === "unpaid").reduce((s, b) => s + Number(b.amount || 0), 0))}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Paid Out</span>
+              <p className="mt-1.5 text-lg font-extrabold text-emerald-700">{formatNgn(summary?.totalDirectPaidBenefits)}</p>
+              <p className="text-[11px] text-slate-500">Posted to Finance Expenses</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Reimbursement Claims</span>
+              <p className="mt-1.5 text-lg font-extrabold text-slate-900">
+                {bundle.benefits.filter((b) => b.category === "reimbursement").length}
+              </p>
+              <p className="text-[11px] text-slate-500">Employee out-of-pocket claims</p>
+            </div>
+          </div>
+
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="border-b border-slate-100 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold uppercase tracking-wider text-slate-500">
+                Benefits &amp; Claims ({filteredBenefits.length} of {bundle.benefits.length})
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="search"
+                    value={benefitSearch}
+                    onChange={(e) => setBenefitSearch(e.target.value)}
+                    placeholder="Search staff, title or ref..."
+                    className="h-8 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs outline-none focus:border-[#0A2558]"
+                  />
+                </div>
+                <select
+                  aria-label="Filter benefits by category"
+                  value={benefitCatFilter}
+                  onChange={(e) => setBenefitCatFilter(e.target.value)}
+                  className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">All Categories</option>
+                  <option value="bonus">Bonus</option>
+                  <option value="welfare_allowance">Welfare Allowance</option>
+                  <option value="reimbursement">Reimbursement</option>
+                  <option value="medical">Medical</option>
+                  <option value="other">Other</option>
+                </select>
+                <select
+                  aria-label="Filter benefits by status"
+                  value={benefitStatusFilter}
+                  onChange={(e) => setBenefitStatusFilter(e.target.value)}
+                  className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-100 bg-slate-50 text-[10px] font-bold uppercase text-slate-500">
                   <tr>
                     <th className="px-4 py-3">Employee</th>
-                    <th className="px-4 py-3">Category &amp; Title</th>
+                    <th className="px-4 py-3">Category, Title &amp; Docs</th>
                     <th className="px-4 py-3 text-right">Amount</th>
                     <th className="px-4 py-3">Approval</th>
                     <th className="px-4 py-3">Payment</th>
@@ -1201,14 +1671,16 @@ export function HrFinancialManagementPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {bundle.benefits.length === 0 ? (
+                  {filteredBenefits.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                        No staff benefits or reimbursement claims recorded yet.
+                        {bundle.benefits.length === 0
+                          ? "No staff benefits or reimbursement claims recorded yet."
+                          : "No benefit or reimbursement records match your active filters."}
                       </td>
                     </tr>
                   ) : (
-                    bundle.benefits.map((b) => {
+                    filteredBenefits.map((b) => {
                       const elig = evaluateFinancialRequestDecisionEligibility(profile, b.staff_id, b.staff?.role);
                       return (
                         <tr key={b.id} className="hover:bg-slate-50/70">
@@ -1221,8 +1693,11 @@ export function HrFinancialManagementPanel({
                               {b.category.replace(/_/g, " ")}
                             </span>
                             <div className="mt-1 font-semibold text-slate-900">{b.title}</div>
+                            {b.eligibility_notes && (
+                              <div className="text-[10px] text-slate-500">Eligibility: {b.eligibility_notes}</div>
+                            )}
                             {b.receipt_reference && (
-                              <div className="text-[10px] text-slate-400">Receipt Ref: {b.receipt_reference}</div>
+                              <div className="text-[10px] text-slate-400">Supporting Ref: {b.receipt_reference}</div>
                             )}
                           </td>
                           <td className="px-4 py-3 text-right font-extrabold text-slate-900">{formatNgn(b.amount)}</td>
@@ -1246,16 +1721,32 @@ export function HrFinancialManagementPanel({
                                   <button
                                     type="button"
                                     disabled={submitting}
-                                    onClick={() => handleDecideBenefit(b, "approved")}
-                                    className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800"
+                                    onClick={() =>
+                                      setPendingConfirm({
+                                        title: `Approve "${b.title}"?`,
+                                        message: `Approve ${formatNgn(b.amount)} (${b.category.replace(/_/g, " ")}) for ${b.staff?.full_name || "Staff"}? Payment remains UNPAID until Finance separately confirms disbursement.`,
+                                        confirmLabel: "Approve Request",
+                                        tone: "primary",
+                                        onConfirm: () => handleDecideBenefit(b, "approved"),
+                                      })
+                                    }
+                                    className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
                                   >
                                     Approve
                                   </button>
                                   <button
                                     type="button"
                                     disabled={submitting}
-                                    onClick={() => handleDecideBenefit(b, "rejected")}
-                                    className="rounded-lg border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                                    onClick={() =>
+                                      setPendingConfirm({
+                                        title: `Reject "${b.title}"?`,
+                                        message: `Reject ${formatNgn(b.amount)} (${b.category.replace(/_/g, " ")}) requested for ${b.staff?.full_name || "Staff"}?`,
+                                        confirmLabel: "Reject Request",
+                                        tone: "danger",
+                                        onConfirm: () => handleDecideBenefit(b, "rejected"),
+                                      })
+                                    }
+                                    className="rounded-lg border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
                                   >
                                     Reject
                                   </button>
@@ -1265,7 +1756,7 @@ export function HrFinancialManagementPanel({
                                 <button
                                   type="button"
                                   onClick={() => setPayBenefitModal(b)}
-                                  className="rounded-lg bg-[#0A2558] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#061738]"
+                                  className="rounded-lg bg-[#0A2558] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#061738] cursor-pointer"
                                 >
                                   Confirm Payment
                                 </button>
@@ -1289,116 +1780,260 @@ export function HrFinancialManagementPanel({
       {activeTab === "loans" && bundle && (
         <div className="space-y-5">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-            <h2 className="text-base font-bold text-[#0A2558]">Staff Loans, Salary Advances &amp; Repayment Tracking</h2>
+            <h2 className="text-base font-extrabold text-[#0A2558]">Staff Loans, Salary Advances &amp; Repayment Tracking</h2>
             <p className="text-xs text-slate-500">
-              Strict separation of duties: employees cannot approve their own applications or modify balances. Disbursements post once to Finance Expenses; repayments link cleanly to payroll or early settlement.
+              Review applications, disbursements, repayment progress, overdue repayment checks, and full repayment ledger history.
             </p>
           </div>
 
+          {/* Loans KPI Strip */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Outstanding Portfolio</span>
+              <p className="mt-1.5 text-lg font-extrabold text-rose-700">{formatNgn(summary?.outstandingStaffLoansTotal)}</p>
+              <p className="text-[11px] text-slate-500">{summary?.activeLoansCount || 0} active repaying loan(s)</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Pending Review</span>
+              <p className="mt-1.5 text-lg font-extrabold text-amber-800">{summary?.pendingLoansCount || 0}</p>
+              <p className="text-[11px] text-slate-500">Awaiting management decision</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Approved • Undisbursed</span>
+              <p className="mt-1.5 text-lg font-extrabold text-blue-900">{summary?.approvedAwaitingDisbursementLoansCount || 0}</p>
+              <p className="text-[11px] text-slate-500">Awaiting Finance disbursement</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Settled / Closed Loans</span>
+              <p className="mt-1.5 text-lg font-extrabold text-emerald-700">
+                {bundle.loans.filter((l) => l.status === "settled").length}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                {bundle.loanRepayments.length} repayment record(s) logged
+              </p>
+            </div>
+          </div>
+
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="border-b border-slate-100 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold uppercase tracking-wider text-slate-500">
+                Loan &amp; Advance Portfolio ({filteredLoans.length} of {bundle.loans.length})
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="search"
+                    value={loanSearch}
+                    onChange={(e) => setLoanSearch(e.target.value)}
+                    placeholder="Search loan no or staff..."
+                    className="h-8 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs outline-none focus:border-[#0A2558]"
+                  />
+                </div>
+                <select
+                  aria-label="Filter loans by status"
+                  value={loanStatusFilter}
+                  onChange={(e) => setLoanStatusFilter(e.target.value)}
+                  className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="approved">Approved</option>
+                  <option value="disbursed">Disbursed</option>
+                  <option value="repaying">Repaying</option>
+                  <option value="settled">Settled</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-100 bg-slate-50 text-[10px] font-bold uppercase text-slate-500">
                   <tr>
                     <th className="px-4 py-3">Loan No &amp; Staff</th>
                     <th className="px-4 py-3">Type &amp; Reason</th>
-                    <th className="px-4 py-3 text-right">Requested / Approved</th>
-                    <th className="px-4 py-3 text-right">Monthly / Tenure</th>
-                    <th className="px-4 py-3 text-right">Outstanding</th>
+                    <th className="px-4 py-3 text-right">Approved / Monthly</th>
+                    <th className="px-4 py-3">Repayment Progress</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {bundle.loans.length === 0 ? (
+                  {filteredLoans.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                        No staff loan or salary advance applications yet.
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                        {bundle.loans.length === 0
+                          ? "No staff loan or salary advance applications yet."
+                          : "No loans match your current search or status filter."}
                       </td>
                     </tr>
                   ) : (
-                    bundle.loans.map((loan) => {
+                    filteredLoans.map((loan) => {
                       const elig = evaluateFinancialRequestDecisionEligibility(profile, loan.staff_id, loan.staff?.role);
+                      const principal = Number(loan.approved_amount ?? loan.requested_amount ?? 0);
+                      const repaid = Number(loan.total_repaid || 0);
+                      const progressPct =
+                        principal > 0 ? Math.min(100, Math.round((repaid / principal) * 100)) : 0;
+                      const overdue = isLoanOverdue(loan);
+                      const loanRepayments = bundle.loanRepayments.filter((r) => r.loan_id === loan.id);
+                      const isExpanded = expandedLoanId === loan.id;
+
                       return (
-                        <tr key={loan.id} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-3">
-                            <div className="font-mono text-[11px] font-bold text-[#0A2558]">{loan.loan_number}</div>
-                            <div className="font-bold text-slate-900">{loan.staff?.full_name || "Staff"}</div>
-                          </td>
-                          <td className="px-4 py-3 max-w-xs">
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-700">
-                              {loan.loan_type.replace(/_/g, " ")}
-                            </span>
-                            <p className="mt-1 text-[11px] text-slate-600 line-clamp-2">{loan.reason}</p>
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="text-slate-500">Req: {formatNgn(loan.requested_amount)}</div>
-                            {loan.approved_amount != null && (
-                              <div className="font-bold text-slate-900">App: {formatNgn(loan.approved_amount)}</div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div>{loan.monthly_installment ? formatNgn(loan.monthly_installment) : "—"}</div>
-                            <div className="text-[10px] text-slate-400">{loan.tenure_months} mo</div>
-                          </td>
-                          <td className="px-4 py-3 text-right font-extrabold text-amber-900">
-                            {formatNgn(loan.outstanding_balance)}
-                          </td>
-                          <td className="px-4 py-3">
-                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${STATUS_BADGE[loan.status] || ""}`}>
-                              {loan.status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              {loan.status === "pending" && elig.allowed && (
+                        <Fragment key={loan.id}>
+                          <tr className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3">
+                              <div className="font-mono text-[11px] font-bold text-[#0A2558]">{loan.loan_number}</div>
+                              <div className="font-bold text-slate-900">{loan.staff?.full_name || "Staff"}</div>
+                              {loan.repayment_start_date && (
+                                <div className="text-[10px] text-slate-400">Start: {loan.repayment_start_date}</div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 max-w-xs">
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+                                {loan.loan_type.replace(/_/g, " ")}
+                              </span>
+                              <p className="mt-1 text-[11px] text-slate-600 line-clamp-2">{loan.reason}</p>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="font-bold text-slate-900">
+                                {loan.approved_amount != null ? formatNgn(loan.approved_amount) : `Req: ${formatNgn(loan.requested_amount)}`}
+                              </div>
+                              <div className="text-[10px] text-slate-500">
+                                {loan.monthly_installment ? `${formatNgn(loan.monthly_installment)}/mo` : "—"} • {loan.tenure_months} mo
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 min-w-[170px]">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-extrabold text-amber-900">Bal: {formatNgn(loan.outstanding_balance)}</span>
+                                <span className="text-[10px] font-semibold text-slate-500">{progressPct}%</span>
+                              </div>
+                              <div className="mt-1 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${loan.status === "settled" ? "bg-emerald-600" : overdue ? "bg-red-500" : "bg-[#0A2558]"}`}
+                                  style={{ width: `${progressPct}%` }}
+                                />
+                              </div>
+                              <div className="mt-1 text-[10px] text-slate-400">
+                                Repaid: {formatNgn(repaid)} ({loanRepayments.length} payment{loanRepayments.length === 1 ? "" : "s"})
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-col items-start gap-1">
+                                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${STATUS_BADGE[loan.status] || ""}`}>
+                                  {loan.status}
+                                </span>
+                                {overdue && (
+                                  <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[9px] font-extrabold uppercase text-red-700">
+                                    OVERDUE CHECK
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setDecideLoanModal(loan);
-                                    setLoanDecideForm({
-                                      decision: "approved",
-                                      approved_amount: String(loan.requested_amount),
-                                      tenure_months: String(loan.tenure_months),
-                                      repayment_start_date: new Date().toISOString().slice(0, 10),
-                                      comment: "",
-                                    });
-                                  }}
-                                  className="rounded-lg bg-[#0A2558] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#061738]"
+                                  onClick={() => setExpandedLoanId(isExpanded ? null : loan.id)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
                                 >
-                                  Review
+                                  {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                  Schedule
                                 </button>
-                              )}
-                              {loan.status === "approved" && perms.disburse_loans_benefits && (
-                                <button
-                                  type="button"
-                                  onClick={() => setDisburseLoanModal(loan)}
-                                  className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800"
-                                >
-                                  Disburse
-                                </button>
-                              )}
-                              {(loan.status === "repaying" || loan.status === "disbursed") && perms.disburse_loans_benefits && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRepayLoanModal(loan);
-                                    setRepayForm({
-                                      amount: String(loan.outstanding_balance),
-                                      source: "full_settlement",
-                                      date: new Date().toISOString().slice(0, 10),
-                                      reference: "",
-                                      notes: "",
-                                    });
-                                  }}
-                                  className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#0A2558] hover:bg-blue-100"
-                                >
-                                  Record Repayment
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
+                                {loan.status === "pending" && elig.allowed && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDecideLoanModal(loan);
+                                      setLoanDecideForm({
+                                        decision: "approved",
+                                        approved_amount: String(loan.requested_amount),
+                                        tenure_months: String(loan.tenure_months),
+                                        repayment_start_date: new Date().toISOString().slice(0, 10),
+                                        comment: "",
+                                      });
+                                    }}
+                                    className="rounded-lg bg-[#0A2558] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#061738] cursor-pointer"
+                                  >
+                                    Review
+                                  </button>
+                                )}
+                                {loan.status === "approved" && perms.disburse_loans_benefits && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDisburseLoanModal(loan)}
+                                    className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
+                                  >
+                                    Disburse
+                                  </button>
+                                )}
+                                {(loan.status === "repaying" || loan.status === "disbursed") && perms.disburse_loans_benefits && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRepayLoanModal(loan);
+                                      setRepayForm({
+                                        amount: String(loan.outstanding_balance),
+                                        source: "full_settlement",
+                                        date: new Date().toISOString().slice(0, 10),
+                                        reference: "",
+                                        notes: "",
+                                      });
+                                    }}
+                                    className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#0A2558] hover:bg-blue-100 cursor-pointer"
+                                  >
+                                    Record Repayment
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr key={`${loan.id}-ledger`} className="bg-slate-50/70">
+                              <td colSpan={6} className="px-5 py-3.5">
+                                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 text-xs">
+                                  <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1.5">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                                      Repayment Terms &amp; Closure Status
+                                    </p>
+                                    <p className="text-slate-700">
+                                      Principal: <strong>{formatNgn(principal)}</strong> • Tenure: <strong>{loan.tenure_months} month(s)</strong> • Monthly Installment:{" "}
+                                      <strong>{loan.monthly_installment ? formatNgn(loan.monthly_installment) : "—"}</strong>
+                                    </p>
+                                    <p className="text-slate-600">
+                                      Disbursement Ref: <strong>{loan.disbursement_reference || "Not yet disbursed"}</strong>
+                                      {loan.settled_at && ` • Settled on: ${loan.settled_at.slice(0, 10)}`}
+                                    </p>
+                                    {loan.reviewer_comment && (
+                                      <p className="text-[11px] text-slate-500">Reviewer Note: {loan.reviewer_comment}</p>
+                                    )}
+                                  </div>
+                                  <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1.5">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                                      Recorded Repayment History ({loanRepayments.length})
+                                    </p>
+                                    {loanRepayments.length === 0 ? (
+                                      <p className="text-[11px] text-slate-400">
+                                        No repayments recorded yet. Payroll-linked deductions or manual settlements will appear here.
+                                      </p>
+                                    ) : (
+                                      <div className="divide-y divide-slate-100">
+                                        {loanRepayments.map((rep) => (
+                                          <div key={rep.id} className="py-1.5 flex items-center justify-between text-[11px]">
+                                            <span>
+                                              <strong>{rep.repayment_date}</strong> • {rep.source.replace(/_/g, " ")}
+                                              {rep.payment_reference ? ` (${rep.payment_reference})` : ""}
+                                            </span>
+                                            <span className="font-bold text-emerald-700">{formatNgn(rep.amount)}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
                       );
                     })
                   )}
@@ -1410,57 +2045,158 @@ export function HrFinancialManagementPanel({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 5: DEDUCTIONS                                                    */}
+      {/* TAB 5: DEDUCTIONS & CONFIGURABLE STATUTORY TEMPLATES                 */}
       {/* ==================================================================== */}
       {activeTab === "deductions" && bundle && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
             <div>
-              <h2 className="text-base font-bold text-[#0A2558]">Statutory, Voluntary &amp; Authorized Deductions</h2>
+              <h2 className="text-base font-extrabold text-[#0A2558]">Statutory, Voluntary &amp; Authorized Deductions</h2>
               <p className="text-xs text-slate-500">
-                Recurring and one-time employee deductions automatically evaluated during monthly payroll generation.
+                Recurring and one-time employee deductions plus configurable Nigerian statutory templates evaluated during payroll generation.
               </p>
             </div>
-            {perms.manage_deductions && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setShowDeductionModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738]"
+                onClick={() => setShowRulesModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" />
-                Add Deduction Schedule
+                <Settings className="h-3.5 w-3.5" />
+                Statutory Templates ({bundle.rules.filter((r) => r.is_active).length} Active)
               </button>
-            )}
+              {perms.manage_deductions && (
+                <button
+                  type="button"
+                  onClick={() => setShowDeductionModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Deduction Schedule
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Configurable Nigerian Statutory Templates Readiness Strip (Strictly Preserves Disabled Default) */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[#0A2558]" />
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                  Configurable Nigerian Statutory Payroll Templates
+                </h3>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Templates remain disabled until Management &amp; Finance validate official statutory rates
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {bundle.rules.map((r) => (
+                <div key={r.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="font-mono text-[10px] font-bold text-slate-700 truncate">{r.rule_code}</span>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase ${
+                        r.is_active
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          : "bg-slate-100 text-slate-500 border-slate-200"
+                      }`}
+                    >
+                      {r.is_active ? "ACTIVE" : "DISABLED"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs font-bold text-slate-900">{r.rule_name}</p>
+                  <p className="mt-0.5 text-[10px] text-slate-500">
+                    Category: {r.rule_category.replace(/_/g, " ")} • Applies: {r.applies_to.replace(/_/g, " ")}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+            <div className="border-b border-slate-100 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold uppercase tracking-wider text-slate-500">
+                Employee Deduction Schedules ({filteredDeductions.length} of {bundle.deductions.length})
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="search"
+                    value={dedSearch}
+                    onChange={(e) => setDedSearch(e.target.value)}
+                    placeholder="Search staff or deduction..."
+                    className="h-8 rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs outline-none focus:border-[#0A2558]"
+                  />
+                </div>
+                <select
+                  aria-label="Filter deductions by type"
+                  value={dedTypeFilter}
+                  onChange={(e) => setDedTypeFilter(e.target.value)}
+                  className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">All Types</option>
+                  <option value="statutory">Statutory</option>
+                  <option value="voluntary">Voluntary</option>
+                  <option value="loan_repayment">Loan Repayment</option>
+                  <option value="other_authorized">Other Authorized</option>
+                </select>
+                <select
+                  aria-label="Filter deductions by schedule"
+                  value={dedScheduleFilter}
+                  onChange={(e) => setDedScheduleFilter(e.target.value)}
+                  className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">All Schedules</option>
+                  <option value="recurring_monthly">Recurring Monthly</option>
+                  <option value="one_time">One-Time</option>
+                </select>
+                <select
+                  aria-label="Filter deductions by active status"
+                  value={dedStatusFilter}
+                  onChange={(e) => setDedStatusFilter(e.target.value)}
+                  className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-100 bg-slate-50 text-[10px] font-bold uppercase text-slate-500">
                   <tr>
                     <th className="px-4 py-3">Employee</th>
-                    <th className="px-4 py-3">Deduction</th>
+                    <th className="px-4 py-3">Deduction &amp; Schedule</th>
                     <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3 text-right">Amount / Rate</th>
-                    <th className="px-4 py-3">Effective Dates</th>
+                    <th className="px-4 py-3 text-right">Payroll Impact</th>
+                    <th className="px-4 py-3">Effective Period</th>
                     <th className="px-4 py-3">Status</th>
                     {perms.manage_deductions && <th className="px-4 py-3 text-right">Action</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {bundle.deductions.length === 0 ? (
+                  {filteredDeductions.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                        No individual employee deductions configured. Active statutory payroll rules &amp; loan repayments apply automatically.
+                        {bundle.deductions.length === 0
+                          ? "No individual employee deductions configured. Active statutory payroll rules & loan repayments apply automatically."
+                          : "No deduction schedules match your current filters."}
                       </td>
                     </tr>
                   ) : (
-                    bundle.deductions.map((d) => (
+                    filteredDeductions.map((d) => (
                       <tr key={d.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-3 font-bold text-slate-900">{d.staff?.full_name || "Staff"}</td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-800">{d.name}</div>
-                          <div className="text-[10px] text-slate-400">{d.schedule_type.replace(/_/g, " ")}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {d.schedule_type.replace(/_/g, " ")}
+                            {d.authorization_notes ? ` • ${d.authorization_notes}` : ""}
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
@@ -1488,7 +2224,7 @@ export function HrFinancialManagementPanel({
                                 await toggleStaffDeductionActive(profile, d.id, !d.is_active);
                                 await loadFinanceData();
                               }}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                             >
                               {d.is_active ? "Deactivate" : "Reactivate"}
                             </button>
@@ -1508,96 +2244,68 @@ export function HrFinancialManagementPanel({
       {/* TAB 6: HR FINANCIAL REPORTING                                        */}
       {/* ==================================================================== */}
       {activeTab === "finance-reports" && bundle && summary && (
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-            <div>
-              <h2 className="text-base font-bold text-[#0A2558]">HR Financial &amp; Payroll Executive Reporting</h2>
-              <p className="text-xs text-slate-500">
-                Real-time persisted payroll summaries, total staff costs, deductions, outstanding staff loans, and Finance reconciliation.
-              </p>
+        <HrFinancialReportsView
+          bundle={bundle}
+          summary={summary}
+          perms={perms}
+          onExportCsv={handleExportFinanceCsv}
+        />
+      )}
+
+      {/* Consequential Action Confirmation Modal */}
+      {pendingConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                  pendingConfirm.tone === "danger"
+                    ? "bg-red-50 border-red-200 text-red-600"
+                    : pendingConfirm.tone === "amber"
+                    ? "bg-amber-50 border-amber-200 text-amber-700"
+                    : "bg-blue-50 border-blue-200 text-[#0A2558]"
+                }`}
+              >
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">{pendingConfirm.title}</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                  {pendingConfirm.message}
+                </p>
+              </div>
             </div>
-            {perms.export_hr_financial_reports && (
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 text-xs">
               <button
                 type="button"
-                onClick={handleExportFinanceCsv}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A2558] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#061738]"
+                disabled={submitting}
+                onClick={() => setPendingConfirm(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5" />
-                Export HR Financial CSV
+                Cancel
               </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <span className="text-[11px] font-bold uppercase text-slate-400">Total Paid Staff Cost</span>
-              <p className="mt-2 text-xl font-extrabold text-[#0A2558]">{formatNgn(summary.totalStaffCostPaid)}</p>
-              <p className="mt-1 text-[11px] text-slate-500">Gross + Employer Contrib. + Paid Benefits</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <span className="text-[11px] font-bold uppercase text-slate-400">Paid Net Remuneration</span>
-              <p className="mt-2 text-xl font-extrabold text-emerald-700">{formatNgn(summary.totalPaidNet)}</p>
-              <p className="mt-1 text-[11px] text-slate-500">{summary.totalPaidRuns} confirmed paid runs</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <span className="text-[11px] font-bold uppercase text-slate-400">Approved Unpaid Payroll</span>
-              <p className="mt-2 text-xl font-extrabold text-amber-700">{formatNgn(summary.approvedUnpaidPayrollTotal)}</p>
-              <p className="mt-1 text-[11px] text-slate-500">{summary.approvedUnpaidRunsCount} run(s) awaiting Finance confirmation</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-              <span className="text-[11px] font-bold uppercase text-slate-400">Outstanding Staff Loans</span>
-              <p className="mt-2 text-xl font-extrabold text-red-700">{formatNgn(summary.outstandingStaffLoansTotal)}</p>
-              <p className="mt-1 text-[11px] text-slate-500">{summary.activeLoansCount} active repaying loan(s)</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-2.5 text-xs">
-              <h3 className="font-bold text-slate-900">Deduction &amp; Benefits Breakdown (Paid Runs)</h3>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-600">Total Allowances Paid</span>
-                <span className="font-bold">{formatNgn(summary.totalPaidAllowances)}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-600">Direct Paid Benefits &amp; Reimbursements</span>
-                <span className="font-bold">{formatNgn(summary.totalDirectPaidBenefits)}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-600">Statutory Deductions Withheld</span>
-                <span className="font-bold text-amber-800">{formatNgn(summary.totalStatutoryDeductions)}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-600">Voluntary Deductions</span>
-                <span className="font-bold text-amber-800">{formatNgn(summary.totalVoluntaryDeductions)}</span>
-              </div>
-              <div className="flex justify-between py-1.5">
-                <span className="text-slate-600">Payroll-Linked Loan Repayments</span>
-                <span className="font-bold text-emerald-700">{formatNgn(summary.totalLoanPayrollDeductions)}</span>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-2.5 text-xs">
-              <h3 className="font-bold text-slate-900">Active Monthly Payroll Readiness</h3>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-600">Staff with Configured Compensation</span>
-                <span className="font-bold">{summary.staffWithCompensationCount}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-600">Monthly Gross Commitment</span>
-                <span className="font-bold text-[#0A2558]">{formatNgn(summary.activeMonthlyPayrollCommitment)}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-600">Pending Loan Applications</span>
-                <span className="font-bold">{summary.pendingLoansCount}</span>
-              </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-600">Approved Loans Awaiting Disbursement</span>
-                <span className="font-bold">{summary.approvedAwaitingDisbursementLoansCount}</span>
-              </div>
-              <div className="flex justify-between py-1.5">
-                <span className="text-slate-600">Approved Benefits Awaiting Payment</span>
-                <span className="font-bold">{summary.approvedUnpaidBenefitsCount}</span>
-              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  const fn = pendingConfirm.onConfirm;
+                  setPendingConfirm(null);
+                  await fn();
+                }}
+                className={`rounded-xl px-4 py-2 font-bold text-white disabled:opacity-50 cursor-pointer ${
+                  pendingConfirm.tone === "danger"
+                    ? "bg-red-700 hover:bg-red-800"
+                    : pendingConfirm.tone === "amber"
+                    ? "bg-amber-500 text-slate-950 hover:bg-amber-400"
+                    : "bg-[#0A2558] hover:bg-[#061738]"
+                }`}
+              >
+                {pendingConfirm.confirmLabel}
+              </button>
             </div>
           </div>
         </div>

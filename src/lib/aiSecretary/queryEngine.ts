@@ -36,6 +36,7 @@ import {
   SUITE_GUIDE_TOPICS,
 } from "./suiteGuideRegistry";
 import { classifyAssistantIntent } from "./intentRouter";
+import { handleHrFinanceAssistantQuery } from "./hrFinanceTools";
 import { getContextualFollowUpQuestions } from "./suggestions";
 import { calculateServiceProfitability } from "../profitability/profitabilityService";
 import {
@@ -558,7 +559,55 @@ export async function executeAssistantQuery(
     };
   }
 
-  // 5. Handle Suite Guide ("How do I...")
+  // 4b. Handle ambiguous / underspecified queries with focused clarification (never guess or fabricate)
+  if (intent.intentType === "clarification") {
+    const clarifyOptions = caller.hrAccess.canViewHrFinance
+      ? [
+          "Give me a summary of this month's payroll",
+          "What is awaiting my approval?",
+          "Which staff members have outstanding loans?",
+          "Show outstanding and overdue invoices",
+        ]
+      : [
+          "What requires attention today?",
+          "Show my payslips and compensation summary",
+          "Which staff will be on leave in the next three weeks?",
+          "What modules can my role access?",
+        ];
+    return {
+      updatedContext,
+      payload: {
+        status: "ok",
+        intentType: "clarification",
+        moduleId: "general",
+        title: "Clarification Needed",
+        summary: "Your question could apply to multiple ABLEBIZ modules. Please specify which area you want checked.",
+        markdown: [
+          `${prefix}### Which Module or Record Would You Like Me to Check?`,
+          `Your question (*"${rawQuery}"*) could refer to several ABLEBIZ areas (such as **Payroll**, **Staff Loans**, **Reimbursements**, **Invoices/Expenses**, **CAC Applications**, or **Leave Requests**). Rather than guessing, please specify the module or pick one of the focused options below:`,
+          ...clarifyOptions.map((opt) => `- *"${opt}"*`),
+        ].join("\n\n"),
+        metrics: [
+          { label: "Status", value: "Needs Clarification", tone: "blue" },
+          { label: "Role Scope", value: caller.roleLabel, tone: "slate" },
+        ],
+        links: resolveAuthorizedLinks(caller, ["dashboard", "hr_workspace", "employee_self_service"]),
+        followUpSuggestions: clarifyOptions,
+        sourceMeta: {
+          tablesQueried: [],
+          sourcesLabel: "ABLEBIZ AI Secretary Clarification Engine",
+          reportingPeriodLabel: "Active Session",
+          timezone: ABILITY_TIMEZONE,
+          fetchedAtIso: now.toISOString(),
+          fetchedAtFormatted: formatDateTimeLagos(now),
+          roleApplied: caller.role,
+          scopeDescription: "Focused clarification before querying live records",
+        },
+      },
+    };
+  }
+
+  // 5. Handle Suite Guide ("How do I...") or Write-Mutation Safeguard
   if (intent.intentType === "suite_guide" || intent.isWriteMutationAttempt) {
     const topic =
       (intent.guideTopicId ? getGuideTopicById(intent.guideTopicId) : null) ||
@@ -652,6 +701,55 @@ export async function executeAssistantQuery(
           fetchedAtFormatted: formatDateTimeLagos(now),
           roleApplied: caller.role,
           scopeDescription: `Workspace guide for ${spec.displayName}`,
+        },
+      },
+    };
+  }
+
+  // 5b. Dedicated permission-aware HR Financial Management, Payroll & Employee Self-Service Tools
+  // Routed BEFORE generic module check so self-service queries ("my payslip", "my loan") succeed
+  // strictly for own records while org-wide queries by unauthorized roles return explicit permission_denied.
+  if (
+    intent.primaryModule === "hr_finance" ||
+    intent.primaryModule === "payroll" ||
+    intent.primaryModule === "employee_self_service"
+  ) {
+    const hrFinPayload = await handleHrFinanceAssistantQuery(intent, caller, adapter, now, prefix);
+    return {
+      updatedContext,
+      payload: hrFinPayload,
+    };
+  }
+
+  if (intent.primaryModule === "ai_secretary") {
+    const spec = getModuleSpec("ai_secretary");
+    return {
+      updatedContext,
+      payload: {
+        status: "ok",
+        intentType: "capability_overview",
+        moduleId: "ai_secretary",
+        title: spec.displayName,
+        summary: spec.purpose,
+        markdown: [
+          `${prefix}### ${spec.displayName}`,
+          spec.purpose,
+          `#### Verified Intelligence Safeguards`,
+          `- **Read-Only Execution:** Never executes financial disbursements, payroll approvals, compensation revisions, or DB writes from chat.`,
+          `- **Permission Enforcement:** Strictly enforces your verified canonical role (**${caller.roleLabel}**) and PostgreSQL RLS scoping.`,
+          `- **Deterministic Calculations:** Uses persisted DB records and verified calculation services — never invents unavailable numbers.`,
+        ].join("\n\n"),
+        links: resolveAuthorizedLinks(caller, ["dashboard", "hr_workspace", "hr_finance", "employee_self_service"]),
+        followUpSuggestions: getContextualFollowUpQuestions(caller, "dashboard", updatedContext),
+        sourceMeta: {
+          tablesQueried: [],
+          sourcesLabel: `Platform Capability Registry v${CAPABILITY_CATALOGUE_VERSION}`,
+          reportingPeriodLabel: "Active Session",
+          timezone: ABILITY_TIMEZONE,
+          fetchedAtIso: now.toISOString(),
+          fetchedAtFormatted: formatDateTimeLagos(now),
+          roleApplied: caller.role,
+          scopeDescription: "Self-description from authoritative capability registry",
         },
       },
     };
@@ -785,16 +883,30 @@ async function handleHrOperationalReport(
     intent.subIntent === "attendance" || /\b(attendance|check[- ]?in|late|present|absent)\b/.test(q);
 
   if (isAttendanceQuery) {
-    const [attRes, staffRes] = await Promise.all([
-      adapter.queryTable("hr_attendance_logs", {
+    const [attPrimaryRes, staffRes] = await Promise.all([
+      adapter.queryTable("hr_attendance_records", {
         orderBy: { column: "attendance_date", ascending: false },
         limit: 250,
       }),
       adapter.queryTable("staff_profiles", { limit: 200 }),
     ]);
 
+    // Fallback to legacy fixture table name only if primary returned empty and legacy exists in mock adapters
+    let attRes = attPrimaryRes;
+    let attTableUsed = "hr_attendance_records";
+    if (!attPrimaryRes.error && (!attPrimaryRes.data || attPrimaryRes.data.length === 0)) {
+      const legacyRes = await adapter.queryTable("hr_attendance_logs", {
+        orderBy: { column: "attendance_date", ascending: false },
+        limit: 250,
+      });
+      if (!legacyRes.error && legacyRes.data && legacyRes.data.length > 0) {
+        attRes = legacyRes;
+        attTableUsed = "hr_attendance_logs";
+      }
+    }
+
     if (attRes.error) {
-      return buildErrorOrSchemaPayload(caller, "hr", intent, "hr_attendance_logs", attRes.error, now);
+      return buildErrorOrSchemaPayload(caller, "hr", intent, attTableUsed, attRes.error, now);
     }
 
     const staffMap = new Map<string, any>();
@@ -802,8 +914,16 @@ async function handleHrOperationalReport(
 
     let rows = attRes.data || [];
     if (!caller.hrAccess.canViewAllAttendance && caller.userId) {
-      const ownProfile = (staffRes.data || []).find((s: any) => s.user_id === caller.userId);
-      rows = ownProfile ? rows.filter((r: any) => r.staff_profile_id === ownProfile.id) : [];
+      const ownProfile = (staffRes.data || []).find(
+        (s: any) =>
+          s.id === caller.userId ||
+          s.auth_uid === caller.userId ||
+          s.user_id === caller.userId ||
+          (caller.email && s.email === caller.email)
+      );
+      rows = ownProfile
+        ? rows.filter((r: any) => (r.staff_id || r.staff_profile_id) === ownProfile.id)
+        : [];
     }
 
     if (intent.dateRange.startDate && intent.dateRange.endDate) {
@@ -858,13 +978,13 @@ async function handleHrOperationalReport(
               caption: "Recent Attendance Logs",
               headers: ["Date", "Staff Member", "Status", "Work Mode", "Check-In"],
               rows: rows.slice(0, 10).map((r: any) => {
-                const st = staffMap.get(r.staff_profile_id);
+                const st = staffMap.get(r.staff_id || r.staff_profile_id);
                 return [
                   formatShortDate(r.attendance_date),
                   st?.full_name || "Staff Member",
                   formatReadableLabel(r.status, "Present"),
                   formatReadableLabel(r.work_mode, "Office"),
-                  r.check_in_at ? formatDateTimeLagos(r.check_in_at) : "—",
+                  r.check_in_at || r.check_in_time ? formatDateTimeLagos(r.check_in_at || r.check_in_time) : "—",
                 ];
               }),
             }
@@ -872,8 +992,8 @@ async function handleHrOperationalReport(
       links: resolveAuthorizedLinks(caller, ["hr", "dashboard"]),
       followUpSuggestions: getContextualFollowUpQuestions(caller, "hr", context),
       sourceMeta: {
-        tablesQueried: ["hr_attendance_logs", "staff_profiles"],
-        sourcesLabel: formatFriendlySourceNames(["hr_attendance_logs", "staff_profiles"]),
+        tablesQueried: [attTableUsed, "staff_profiles"],
+        sourcesLabel: formatFriendlySourceNames([attTableUsed, "staff_profiles"]),
         reportingPeriodLabel: intent.dateRange.label,
         timezone: ABILITY_TIMEZONE,
         fetchedAtIso: now.toISOString(),
@@ -914,10 +1034,14 @@ async function handleHrOperationalReport(
 
   if (!canViewAllLeave && caller.userId) {
     const ownProfile = allStaff.find(
-      (s: any) => s.user_id === caller.userId || (caller.email && s.email === caller.email)
+      (s: any) =>
+        s.id === caller.userId ||
+        s.auth_uid === caller.userId ||
+        s.user_id === caller.userId ||
+        (caller.email && s.email === caller.email)
     );
     leaveRows = ownProfile
-      ? leaveRows.filter((r: any) => r.staff_profile_id === ownProfile.id)
+      ? leaveRows.filter((r: any) => (r.staff_id || r.staff_profile_id) === ownProfile.id)
       : [];
   }
 
@@ -3313,13 +3437,72 @@ async function handleApprovalsAssistantReport(
         (r.assigned_approver_roles && r.assigned_approver_roles.includes(caller.role)))
   );
 
-  const markdown = `${prefix}### Approval & Decision Overview\n\n` +
-    `ABLEBIZ enforces strict **maker-checker governance** across financial, commercial, and operational commitments.\n\n` +
-    `- **Pending Approvals System-Wide**: ${pendingApprovals.length} request(s)\n` +
-    `- **Awaiting Your Authorization**: ${awaitingMyAction.length} request(s)\n` +
+  // Also check live permission-scoped HR Financial & Leave approval queues
+  const hrApprovalLines: string[] = [];
+  let hrPendingCount = 0;
+
+  if (caller.hrAccess.canViewHrFinance) {
+    tablesQueried.push("hr_payroll_runs", "hr_staff_loans", "hr_staff_benefits");
+    const [runsRes, loansRes, benRes] = await Promise.all([
+      adapter.queryTable("hr_payroll_runs", { limit: 100 }),
+      adapter.queryTable("hr_staff_loans", { limit: 200 }),
+      adapter.queryTable("hr_staff_benefits", { limit: 200 }),
+    ]);
+    const inReviewRuns = (runsRes.data || []).filter((r: any) => r.status === "in_review");
+    const unpaidRuns = (runsRes.data || []).filter(
+      (r: any) => r.status === "approved" && r.payment_status === "unpaid"
+    );
+    const pendingLoans = (loansRes.data || []).filter((l: any) => l.status === "pending");
+    const pendingBenefits = (benRes.data || []).filter((b: any) => b.status === "pending");
+
+    if (caller.hrAccess.canApprovePayroll && inReviewRuns.length > 0) {
+      hrPendingCount += inReviewRuns.length;
+      const netTotal = inReviewRuns.reduce((s: number, r: any) => s + Number(r.total_net_pay || 0), 0);
+      hrApprovalLines.push(
+        `- **Payroll Runs Awaiting Your Approval (\`in_review\`):** ${inReviewRuns.length} run(s) (${formatNgn(netTotal)} net) → [Open Payroll](/admin/hr/payroll)`
+      );
+    }
+    if (caller.hrAccess.canConfirmPayrollPayment && unpaidRuns.length > 0) {
+      hrPendingCount += unpaidRuns.length;
+      const netTotal = unpaidRuns.reduce((s: number, r: any) => s + Number(r.total_net_pay || 0), 0);
+      hrApprovalLines.push(
+        `- **Approved Payroll Awaiting Finance Payment Confirmation:** ${unpaidRuns.length} run(s) (${formatNgn(netTotal)} net) → [Confirm Payment](/admin/hr/payroll)`
+      );
+    }
+    if (caller.hrAccess.canApproveLoansBenefits && (pendingLoans.length > 0 || pendingBenefits.length > 0)) {
+      hrPendingCount += pendingLoans.length + pendingBenefits.length;
+      hrApprovalLines.push(
+        `- **HR Financial Requests Pending Review:** ${pendingLoans.length} staff loan(s) • ${pendingBenefits.length} benefit/reimbursement claim(s) → [Loans](/admin/hr/loans) | [Benefits](/admin/hr/benefits)`
+      );
+    }
+  }
+
+  if (caller.hrAccess.canApproveLeave) {
+    tablesQueried.push("hr_leave_requests");
+    const leaveRes = await adapter.queryTable("hr_leave_requests", { limit: 200 });
+    const pendingLeaves = (leaveRes.data || []).filter(
+      (l: any) => l.status === "pending" && (l.staff_id || l.staff_profile_id) !== caller.userId
+    );
+    if (pendingLeaves.length > 0) {
+      hrPendingCount += pendingLeaves.length;
+      hrApprovalLines.push(
+        `- **Staff Leave Requests Awaiting Review:** ${pendingLeaves.length} request(s) → [Leave Management](/admin/hr/leave)`
+      );
+    }
+  }
+
+  const totalAwaitingYou = awaitingMyAction.length + hrPendingCount;
+
+  const markdown = `${prefix}### Approval & Decision Overview (${caller.roleLabel})\n\n` +
+    `ABLEBIZ enforces strict **maker-checker governance** across financial, commercial, HR, and operational commitments.\n\n` +
+    `- **Total Items Awaiting Your Action**: **${totalAwaitingYou}** (${awaitingMyAction.length} Approval Center + ${hrPendingCount} HR / Payroll)\n` +
+    `- **Pending Approval Center Requests System-Wide**: ${pendingApprovals.length} request(s)\n` +
     `- **Submitted by You**: ${mySubmissions.length} request(s)\n\n` +
+    (hrApprovalLines.length > 0
+      ? `#### HR & Payroll Items Awaiting Your Action:\n${hrApprovalLines.join("\n")}\n\n`
+      : "") +
     (awaitingMyAction.length > 0
-      ? `#### High-Priority Items Awaiting Action:\n` +
+      ? `#### Approval Center Items Awaiting Action:\n` +
         awaitingMyAction
           .slice(0, 3)
           .map(
@@ -3330,7 +3513,9 @@ async function handleApprovalsAssistantReport(
           )
           .join("\n") +
         `\n\n`
-      : `No approval requests are currently waiting on your decision.\n\n`) +
+      : hrApprovalLines.length === 0
+      ? `No approval requests or HR/payroll actions are currently waiting on your decision.\n\n`
+      : "") +
     `Review decisions and submit new requests in [Approval Management](/admin/approvals).`;
 
   return {
@@ -3338,23 +3523,23 @@ async function handleApprovalsAssistantReport(
     moduleId: "approvals",
     status: "ok",
     title: "Approval & Decision Management",
-    summary: `${pendingApprovals.length} pending approval requests across ABLEBIZ Suite.`,
+    summary: `${totalAwaitingYou} item(s) awaiting your action (${pendingApprovals.length} Approval Center, ${hrPendingCount} HR/Payroll).`,
     markdown,
     metrics: [
       {
         label: "Awaiting Your Decision",
-        value: formatCount(awaitingMyAction.length),
-        tone: awaitingMyAction.length > 0 ? "amber" : "emerald",
+        value: formatCount(totalAwaitingYou),
+        tone: totalAwaitingYou > 0 ? "amber" : "emerald",
       },
       {
-        label: "Total Pending",
+        label: "HR / Payroll Queue",
+        value: formatCount(hrPendingCount),
+        tone: hrPendingCount > 0 ? "amber" : "emerald",
+      },
+      {
+        label: "Approval Center",
         value: formatCount(pendingApprovals.length),
         tone: pendingApprovals.length > 0 ? "blue" : "slate",
-      },
-      {
-        label: "Your Submissions",
-        value: formatCount(mySubmissions.length),
-        tone: "slate",
       },
     ],
     links: [

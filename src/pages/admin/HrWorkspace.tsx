@@ -39,12 +39,6 @@ import {
   LogIn,
   LogOut,
   History,
-  Banknote,
-  Calculator,
-  Gift,
-  Wallet,
-  MinusCircle,
-  TrendingUp,
 } from "lucide-react";
 import { useAuth, type StaffProfile } from "../../auth/AuthContext";
 import {
@@ -58,7 +52,6 @@ import {
   getHrPermissions,
   canAccessHrManagementWorkspace,
   canAccessHrManagementTab,
-  getAllowedHrManagementTabs,
   getDefaultHrManagementTab,
   isHrFinancialTab,
   evaluateLeaveDecisionEligibility,
@@ -102,6 +95,7 @@ import {
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { HrFinancialManagementPanel } from "../../components/hr/HrFinancialManagementPanel";
 import { EmployeeSelfServiceFinancePanel } from "../../components/hr/EmployeeSelfServiceFinancePanel";
+import { HrManagementNav, HrPortalNav } from "../../components/hr/HrWorkspaceNav";
 
 const CANONICAL_ROLES: CanonicalStaffRole[] = [
   "super_admin",
@@ -112,43 +106,6 @@ const CANONICAL_ROLES: CanonicalStaffRole[] = [
   "client_service_officer",
   "marketing_officer",
   "viewer",
-];
-
-const MANAGEMENT_TAB_META: Array<{
-  key: HrManagementTab;
-  label: string;
-  icon: any;
-}> = [
-  { key: "overview", label: "Overview", icon: BarChart3 },
-  { key: "directory", label: "Staff Directory", icon: Users },
-  { key: "compensation", label: "Compensation", icon: Banknote },
-  { key: "payroll", label: "Payroll", icon: Calculator },
-  { key: "benefits", label: "Benefits & Welfare", icon: Gift },
-  { key: "loans", label: "Loans & Advances", icon: Wallet },
-  { key: "deductions", label: "Deductions", icon: MinusCircle },
-  { key: "finance-reports", label: "HR Finance Reports", icon: TrendingUp },
-  { key: "attendance", label: "Attendance", icon: Clock },
-  { key: "leave", label: "Leave Management", icon: Calendar },
-  { key: "documents", label: "Documents", icon: FileText },
-  { key: "announcements", label: "Announcements", icon: Megaphone },
-  { key: "reports", label: "HR Reports", icon: BarChart3 },
-  { key: "settings", label: "HR Settings", icon: Settings },
-];
-
-const PORTAL_TAB_META: Array<{
-  key: HrPortalTab;
-  label: string;
-  icon: any;
-}> = [
-  { key: "profile", label: "My Profile", icon: UserCheck },
-  { key: "my-compensation", label: "My Pay & Payslips", icon: Banknote },
-  { key: "my-benefits", label: "My Benefits & Claims", icon: Gift },
-  { key: "my-loans", label: "My Loans & Deductions", icon: Wallet },
-  { key: "attendance", label: "My Attendance", icon: Clock },
-  { key: "leave", label: "My Leave", icon: Calendar },
-  { key: "documents", label: "My Documents", icon: FileText },
-  { key: "announcements", label: "Announcements", icon: Megaphone },
-  { key: "responsibilities", label: "My Responsibilities", icon: CheckSquare },
 ];
 
 const HR_DOC_CATEGORIES: Array<{ value: HrDocumentRecord["category"]; label: string; selfAllowed?: boolean }> = [
@@ -196,10 +153,6 @@ export function HrWorkspacePage() {
   const navigate = useNavigate();
 
   const hasMgmtAccess = canAccessHrManagementWorkspace(profile?.role);
-  const allowedMgmtTabs = useMemo(
-    () => getAllowedHrManagementTabs(profile?.role),
-    [profile?.role]
-  );
   const hrPerms = useMemo(() => getHrPermissions(profile?.role), [profile?.role]);
 
   // Determine active workspace mode ('management' vs 'portal') and active tab from URL param
@@ -1272,102 +1225,33 @@ export function HrWorkspacePage() {
       )}
 
       {/* ==================================================================== */}
-      {/* 3. NAVIGATION TABS (ROLE-AWARE)                                      */}
+      {/* 3. FIVE-CATEGORY ENTERPRISE NAVIGATION (ROLE-AWARE, NO H-SCROLL)     */}
       {/* ==================================================================== */}
       {!isPortalMode ? (
-        <div
-          className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs"
-          role="tablist"
-          aria-label="HR Management Sections"
-        >
-          {MANAGEMENT_TAB_META.filter((item) => allowedMgmtTabs.includes(item.key)).map((item) => {
-            const Icon = item.icon;
-            const active = activeMgmtTab === item.key;
-            const badgeCount =
-              item.key === "leave"
-                ? pendingLeaveRequests.length
-                : item.key === "attendance"
-                ? pendingAttendanceCorrections.length
-                : undefined;
-
-            return (
-              <button
-                key={item.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  clearFeedback();
-                  navigate(`/admin/hr/${item.key}`);
-                }}
-                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap transition ${
-                  active
-                    ? "bg-[#0A2558] text-white shadow-xs"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                }`}
-              >
-                <Icon className={`h-4 w-4 ${active ? "text-amber-400" : "text-slate-400"}`} />
-                <span>{item.label}</span>
-                {badgeCount !== undefined && badgeCount > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-extrabold ${
-                      active ? "bg-amber-400 text-slate-950" : "bg-amber-100 text-amber-900"
-                    }`}
-                  >
-                    {badgeCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <HrManagementNav
+          role={profile.role}
+          activeTab={activeMgmtTab}
+          onSelectTab={(tab) => {
+            clearFeedback();
+            navigate(`/admin/hr/${tab}`);
+          }}
+          badges={{
+            leave: pendingLeaveRequests.length,
+            attendance: pendingAttendanceCorrections.length,
+          }}
+        />
       ) : (
-        <div
-          className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs"
-          role="tablist"
-          aria-label="My Staff Portal Sections"
-        >
-          {PORTAL_TAB_META.map((item) => {
-            const Icon = item.icon;
-            const active = portalTab === item.key;
-            const badgeCount =
-              item.key === "responsibilities"
-                ? myTasks.filter((t) => t.status !== "completed").length
-                : item.key === "announcements"
-                ? publishedAnnouncementsForMe.length
-                : undefined;
-
-            return (
-              <button
-                key={item.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  clearFeedback();
-                  setPortalTab(item.key);
-                }}
-                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap transition ${
-                  active
-                    ? "bg-[#0A2558] text-white shadow-xs"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                }`}
-              >
-                <Icon className={`h-4 w-4 ${active ? "text-amber-400" : "text-slate-400"}`} />
-                <span>{item.label}</span>
-                {badgeCount !== undefined && badgeCount > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10px] font-extrabold ${
-                      active ? "bg-amber-400 text-slate-950" : "bg-slate-100 text-slate-700"
-                    }`}
-                  >
-                    {badgeCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <HrPortalNav
+          activeTab={portalTab}
+          onSelectTab={(tab) => {
+            clearFeedback();
+            setPortalTab(tab);
+          }}
+          badges={{
+            responsibilities: myTasks.filter((t) => t.status !== "completed").length,
+            announcements: publishedAnnouncementsForMe.length,
+          }}
+        />
       )}
 
       {/* ==================================================================== */}
@@ -1376,7 +1260,7 @@ export function HrWorkspacePage() {
       {!isPortalMode && !sessionExpired && hasLoadedOnce && (
         <>
           {/* ---------------------------------------------------------------- */}
-          {/* HR FINANCIAL MANAGEMENT MODULE (COMPENSATION, PAYROLL, LOANS...) */}
+          {/* HR FINANCIAL MANAGEMENT MODULE (OVERVIEW, COMPENSATION, PAYROLL) */}
           {/* ---------------------------------------------------------------- */}
           {isHrFinancialTab(activeMgmtTab) && (
             <ErrorBoundary resetKey={activeMgmtTab} title="HR Financial module encountered an error">
@@ -1384,6 +1268,10 @@ export function HrWorkspacePage() {
                 profile={profile}
                 staffList={staffList}
                 activeTab={activeMgmtTab}
+                onNavigateTab={(tab) => {
+                  clearFeedback();
+                  navigate(`/admin/hr/${tab}`);
+                }}
                 onSessionExpired={() => setSessionExpired(true)}
               />
             </ErrorBoundary>
