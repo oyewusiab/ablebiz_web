@@ -7,15 +7,16 @@ export function NotFoundPage() {
   return (
     <>
       <Seo
-        title="Page not found"
-        description="The page you’re looking for was not found on ABLEBIZ Business Services."
+        title="Page Not Found"
+        description="The page you’re looking for was not found on ABLEBIZ Business Services Limited."
+        robots="noindex, nofollow"
       />
       <Container className="py-20">
         <Card>
           <CardBody>
-            <div className="text-2xl font-extrabold text-[color:var(--ablebiz-primary)]">
+            <h1 className="text-2xl font-extrabold text-[color:var(--ablebiz-primary)]">
               404 – Page not found
-            </div>
+            </h1>
             <p className="mt-2 text-sm text-slate-700">
               Use the navigation or go back to the homepage.
             </p>

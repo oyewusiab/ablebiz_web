@@ -15,7 +15,19 @@ export type HrPermissionKey =
   | "publish_announcements"
   | "view_export_hr_reports"
   | "export_hr_reports"
-  | "configure_hr_policies";
+  | "configure_hr_policies"
+  // HR Financial Management permissions
+  | "view_hr_finance"
+  | "manage_compensation"
+  | "configure_payroll_rules"
+  | "prepare_payroll"
+  | "approve_payroll"
+  | "confirm_payroll_payment"
+  | "manage_deductions"
+  | "approve_loans_benefits"
+  | "disburse_loans_benefits"
+  | "view_hr_financial_reports"
+  | "export_hr_financial_reports";
 
 export type HrManagementTab =
   | "overview"
@@ -25,7 +37,13 @@ export type HrManagementTab =
   | "documents"
   | "announcements"
   | "reports"
-  | "settings";
+  | "settings"
+  | "compensation"
+  | "payroll"
+  | "benefits"
+  | "loans"
+  | "deductions"
+  | "finance-reports";
 
 export type HrPortalTab =
   | "profile"
@@ -33,7 +51,10 @@ export type HrPortalTab =
   | "leave"
   | "documents"
   | "announcements"
-  | "responsibilities";
+  | "responsibilities"
+  | "my-compensation"
+  | "my-benefits"
+  | "my-loans";
 
 export interface HrRolePermissionMatrixEntry {
   role: CanonicalStaffRole;
@@ -52,19 +73,37 @@ export interface HrRolePermissionMatrixEntry {
   view_export_hr_reports: boolean;
   export_hr_reports: boolean;
   configure_hr_policies: boolean;
+  // HR Financial Management permissions
+  view_hr_finance: boolean;
+  manage_compensation: boolean;
+  configure_payroll_rules: boolean;
+  prepare_payroll: boolean;
+  approve_payroll: boolean;
+  confirm_payroll_payment: boolean;
+  manage_deductions: boolean;
+  approve_loans_benefits: boolean;
+  disburse_loans_benefits: boolean;
+  view_hr_financial_reports: boolean;
+  export_hr_financial_reports: boolean;
   scopeDescription: string;
 }
 
 /**
- * Authoritative HR Permission Matrix across the 8 canonical ABLEBIZ SUITE roles.
- * Enforces least privilege:
- * - Only super_admin, admin, and operations_manager have scoped HR Management access.
- * - admin does NOT have unrestricted HR authority (cannot configure HR policies,
- *   cannot view super_admin_only disciplinary records, cannot edit super_admin profiles,
- *   cannot approve own leave/attendance corrections, and must use maker-checker for role/status changes).
- * - operations_manager has operational team oversight (overview, directory, attendance, operational leave review,
- *   and summary reports) without private HR document management, announcement publishing, or CSV export.
- * - All 8 active roles have self-service access to My Staff Portal for their own records.
+ * Authoritative HR & HR-Finance Permission Matrix across all 8 canonical ABLEBIZ SUITE roles.
+ * Enforces strict least privilege and financial separation of duties:
+ * - super_admin (MD): Full executive HR & Payroll approval, configurable Nigerian payroll rules,
+ *   payment confirmation, and maker-checker final sign-off.
+ * - admin (HR / System Admin): Operational HR, compensation setup (non-super_admin), payroll prep,
+ *   deductions, non-executive loan/benefit approval (cannot unilaterally approve payroll runs or
+ *   mark disbursements as paid).
+ * - accounts_officer (Finance / Accounts): Scoped HR Financial workspace ONLY (payroll prep,
+ *   payment confirmation -> Finance Expenses, loan disbursement/repayment, deductions, HR financial
+ *   reports). Zero access to private HR personal details, disciplinary docs, or leave decisions.
+ * - operations_manager: Operational HR oversight ONLY (zero access to employee salaries, payroll,
+ *   payslips, loans, or HR financial reports).
+ * - Ordinary staff (registration_officer, client_service_officer, marketing_officer, viewer):
+ *   Strict Employee Self-Service Portal ONLY (own profile, compensation, payslips, benefits/claims,
+ *   loans, deductions).
  */
 export const HR_PERMISSION_MATRIX: Record<CanonicalStaffRole, HrRolePermissionMatrixEntry> = {
   super_admin: {
@@ -84,8 +123,19 @@ export const HR_PERMISSION_MATRIX: Record<CanonicalStaffRole, HrRolePermissionMa
     view_export_hr_reports: true,
     export_hr_reports: true,
     configure_hr_policies: true,
+    view_hr_finance: true,
+    manage_compensation: true,
+    configure_payroll_rules: true,
+    prepare_payroll: true,
+    approve_payroll: true,
+    confirm_payroll_payment: true,
+    manage_deductions: true,
+    approve_loans_benefits: true,
+    disburse_loans_benefits: true,
+    view_hr_financial_reports: true,
+    export_hr_financial_reports: true,
     scopeDescription:
-      "Full executive HR authority, policy configuration, leave/attendance governance, confidential document vault, and maker-checker final sign-off.",
+      "Full executive HR & Payroll authority, configurable Nigerian statutory rules, payroll approval, Finance payment confirmation, confidential vault, and maker-checker sign-off.",
   },
   admin: {
     role: "admin",
@@ -104,8 +154,19 @@ export const HR_PERMISSION_MATRIX: Record<CanonicalStaffRole, HrRolePermissionMa
     view_export_hr_reports: true,
     export_hr_reports: true,
     configure_hr_policies: false,
+    view_hr_finance: true,
+    manage_compensation: true,
+    configure_payroll_rules: false,
+    prepare_payroll: true,
+    approve_payroll: false,
+    confirm_payroll_payment: false,
+    manage_deductions: true,
+    approve_loans_benefits: true,
+    disburse_loans_benefits: false,
+    view_hr_financial_reports: true,
+    export_hr_financial_reports: true,
     scopeDescription:
-      "Operational HR administration (directory, attendance, non-executive leave approvals, non-executive HR documents, announcements, reports). Cannot alter HR policy entitlements, approve own requests, or bypass Super Admin maker-checker for role/status changes.",
+      "Operational HR & Payroll preparation (directory, compensation for non-executive staff, payroll drafting, deductions, non-executive loan/benefit review, HR financial reports). Payroll approval requires Super Admin; payment confirmation requires Finance/Super Admin.",
   },
   operations_manager: {
     role: "operations_manager",
@@ -124,27 +185,19 @@ export const HR_PERMISSION_MATRIX: Record<CanonicalStaffRole, HrRolePermissionMa
     view_export_hr_reports: true,
     export_hr_reports: false,
     configure_hr_policies: false,
+    view_hr_finance: false,
+    manage_compensation: false,
+    configure_payroll_rules: false,
+    prepare_payroll: false,
+    approve_payroll: false,
+    confirm_payroll_payment: false,
+    manage_deductions: false,
+    approve_loans_benefits: false,
+    disburse_loans_benefits: false,
+    view_hr_financial_reports: false,
+    export_hr_financial_reports: false,
     scopeDescription:
-      "Team operations oversight: HR overview, operational directory (excluding private residential/emergency details), team attendance management, operational officer leave review, and summary reports.",
-  },
-  registration_officer: {
-    role: "registration_officer",
-    view_hr_overview: false,
-    view_staff_directory: false,
-    view_own_profile: true,
-    view_other_staff_profile: false,
-    view_other_private_details: false,
-    edit_permitted_hr_profile_fields: true,
-    edit_staff_hr_metadata: false,
-    manage_attendance_records: false,
-    submit_leave_requests: true,
-    review_decide_leave_requests: false,
-    manage_hr_documents: false,
-    publish_announcements: false,
-    view_export_hr_reports: false,
-    export_hr_reports: false,
-    configure_hr_policies: false,
-    scopeDescription: "Self-service access via My Staff Portal (own profile, attendance, leave applications, personal documents, and published announcements).",
+      "Team operations oversight: HR overview, operational directory (excluding private/financial salary records), team attendance, operational leave review, and summary reports.",
   },
   accounts_officer: {
     role: "accounts_officer",
@@ -163,7 +216,50 @@ export const HR_PERMISSION_MATRIX: Record<CanonicalStaffRole, HrRolePermissionMa
     view_export_hr_reports: false,
     export_hr_reports: false,
     configure_hr_policies: false,
-    scopeDescription: "Self-service access via My Staff Portal (own profile, attendance, leave applications, personal documents, and published announcements).",
+    view_hr_finance: true,
+    manage_compensation: false,
+    configure_payroll_rules: false,
+    prepare_payroll: true,
+    approve_payroll: false,
+    confirm_payroll_payment: true,
+    manage_deductions: true,
+    approve_loans_benefits: false,
+    disburse_loans_benefits: true,
+    view_hr_financial_reports: true,
+    export_hr_financial_reports: true,
+    scopeDescription:
+      "Finance & Payroll treasury scope: payroll preparation, Finance payment confirmation, loan disbursement & repayments, benefit payment confirmation, deductions, and HR financial reporting. No access to private HR personal/disciplinary files.",
+  },
+  registration_officer: {
+    role: "registration_officer",
+    view_hr_overview: false,
+    view_staff_directory: false,
+    view_own_profile: true,
+    view_other_staff_profile: false,
+    view_other_private_details: false,
+    edit_permitted_hr_profile_fields: true,
+    edit_staff_hr_metadata: false,
+    manage_attendance_records: false,
+    submit_leave_requests: true,
+    review_decide_leave_requests: false,
+    manage_hr_documents: false,
+    publish_announcements: false,
+    view_export_hr_reports: false,
+    export_hr_reports: false,
+    configure_hr_policies: false,
+    view_hr_finance: false,
+    manage_compensation: false,
+    configure_payroll_rules: false,
+    prepare_payroll: false,
+    approve_payroll: false,
+    confirm_payroll_payment: false,
+    manage_deductions: false,
+    approve_loans_benefits: false,
+    disburse_loans_benefits: false,
+    view_hr_financial_reports: false,
+    export_hr_financial_reports: false,
+    scopeDescription:
+      "Self-service access via My Staff Portal (own profile, compensation, payslips, benefits/claims, loans, deductions, attendance, leave, personal documents, and announcements).",
   },
   client_service_officer: {
     role: "client_service_officer",
@@ -182,7 +278,19 @@ export const HR_PERMISSION_MATRIX: Record<CanonicalStaffRole, HrRolePermissionMa
     view_export_hr_reports: false,
     export_hr_reports: false,
     configure_hr_policies: false,
-    scopeDescription: "Self-service access via My Staff Portal (own profile, attendance, leave applications, personal documents, and published announcements).",
+    view_hr_finance: false,
+    manage_compensation: false,
+    configure_payroll_rules: false,
+    prepare_payroll: false,
+    approve_payroll: false,
+    confirm_payroll_payment: false,
+    manage_deductions: false,
+    approve_loans_benefits: false,
+    disburse_loans_benefits: false,
+    view_hr_financial_reports: false,
+    export_hr_financial_reports: false,
+    scopeDescription:
+      "Self-service access via My Staff Portal (own profile, compensation, payslips, benefits/claims, loans, deductions, attendance, leave, personal documents, and announcements).",
   },
   marketing_officer: {
     role: "marketing_officer",
@@ -201,7 +309,19 @@ export const HR_PERMISSION_MATRIX: Record<CanonicalStaffRole, HrRolePermissionMa
     view_export_hr_reports: false,
     export_hr_reports: false,
     configure_hr_policies: false,
-    scopeDescription: "Self-service access via My Staff Portal (own profile, attendance, leave applications, personal documents, and published announcements).",
+    view_hr_finance: false,
+    manage_compensation: false,
+    configure_payroll_rules: false,
+    prepare_payroll: false,
+    approve_payroll: false,
+    confirm_payroll_payment: false,
+    manage_deductions: false,
+    approve_loans_benefits: false,
+    disburse_loans_benefits: false,
+    view_hr_financial_reports: false,
+    export_hr_financial_reports: false,
+    scopeDescription:
+      "Self-service access via My Staff Portal (own profile, compensation, payslips, benefits/claims, loans, deductions, attendance, leave, personal documents, and announcements).",
   },
   viewer: {
     role: "viewer",
@@ -220,7 +340,19 @@ export const HR_PERMISSION_MATRIX: Record<CanonicalStaffRole, HrRolePermissionMa
     view_export_hr_reports: false,
     export_hr_reports: false,
     configure_hr_policies: false,
-    scopeDescription: "Self-service access via My Staff Portal (own profile, attendance, leave applications, personal documents, and published announcements).",
+    view_hr_finance: false,
+    manage_compensation: false,
+    configure_payroll_rules: false,
+    prepare_payroll: false,
+    approve_payroll: false,
+    confirm_payroll_payment: false,
+    manage_deductions: false,
+    approve_loans_benefits: false,
+    disburse_loans_benefits: false,
+    view_hr_financial_reports: false,
+    export_hr_financial_reports: false,
+    scopeDescription:
+      "Self-service access via My Staff Portal (own profile, compensation, payslips, benefits/claims, loans, deductions, attendance, leave, personal documents, and announcements).",
   },
 };
 
@@ -236,7 +368,14 @@ export function hasHrPermission(roleStr: string | null | undefined, key: HrPermi
 
 export function canAccessHrManagementWorkspace(roleStr: string | null | undefined): boolean {
   const perms = getHrPermissions(roleStr);
-  return perms.view_hr_overview || perms.view_staff_directory;
+  return perms.view_hr_overview || perms.view_staff_directory || perms.view_hr_finance;
+}
+
+export function getDefaultHrManagementTab(roleStr: string | null | undefined): HrManagementTab {
+  const perms = getHrPermissions(roleStr);
+  if (perms.view_hr_overview) return "overview";
+  if (perms.view_hr_finance) return "payroll";
+  return "overview";
 }
 
 export function canAccessHrManagementTab(
@@ -263,6 +402,18 @@ export function canAccessHrManagementTab(
       return perms.view_export_hr_reports;
     case "settings":
       return perms.configure_hr_policies;
+    case "compensation":
+      return perms.view_hr_finance;
+    case "payroll":
+      return perms.view_hr_finance;
+    case "benefits":
+      return perms.view_hr_finance;
+    case "loans":
+      return perms.view_hr_finance;
+    case "deductions":
+      return perms.view_hr_finance;
+    case "finance-reports":
+      return perms.view_hr_financial_reports;
     default:
       return false;
   }
@@ -272,6 +423,12 @@ export function getAllowedHrManagementTabs(roleStr: string | null | undefined): 
   const allTabs: HrManagementTab[] = [
     "overview",
     "directory",
+    "compensation",
+    "payroll",
+    "benefits",
+    "loans",
+    "deductions",
+    "finance-reports",
     "attendance",
     "leave",
     "documents",
@@ -280,6 +437,10 @@ export function getAllowedHrManagementTabs(roleStr: string | null | undefined): 
     "settings",
   ];
   return allTabs.filter((tab) => canAccessHrManagementTab(roleStr, tab));
+}
+
+export function isHrFinancialTab(tab: HrManagementTab): boolean {
+  return ["compensation", "payroll", "benefits", "loans", "deductions", "finance-reports"].includes(tab);
 }
 
 /**
@@ -304,7 +465,6 @@ export function evaluateLeaveDecisionEligibility(
     return { allowed: false, reason: "Your role does not have leave review authority." };
   }
 
-  // Separation of duties: requester cannot decide their own leave request
   if (caller.id === requestStaffId) {
     if (callerCanonical === "super_admin" && activeSuperAdminCount <= 1) {
       return { allowed: true };
@@ -315,7 +475,6 @@ export function evaluateLeaveDecisionEligibility(
     };
   }
 
-  // Role hierarchy enforcement
   if (callerCanonical === "operations_manager") {
     if (["super_admin", "admin", "operations_manager"].includes(targetCanonical)) {
       return {
@@ -364,6 +523,40 @@ export function evaluateAttendanceCorrectionEligibility(
     };
   }
 
+  return { allowed: true };
+}
+
+/**
+ * Evaluates whether a caller can approve/reject a staff loan, salary advance, benefit, or reimbursement.
+ * Strictly prohibits self-approval across ALL roles.
+ */
+export function evaluateFinancialRequestDecisionEligibility(
+  caller: StaffProfile | null,
+  targetStaffId: string,
+  targetStaffRole: string | null | undefined
+): { allowed: boolean; reason?: string } {
+  if (!caller || !caller.is_active) {
+    return { allowed: false, reason: "Active staff profile required." };
+  }
+  const callerCanonical = normalizeStaffRole(caller.role);
+  const targetCanonical = normalizeStaffRole(targetStaffRole);
+  const perms = getHrPermissions(callerCanonical);
+
+  if (!perms.approve_loans_benefits) {
+    return { allowed: false, reason: "Your role is not authorized to approve staff financial requests." };
+  }
+  if (caller.id === targetStaffId) {
+    return {
+      allowed: false,
+      reason: "Separation of duties: Employees cannot approve or decide their own loan, advance, or reimbursement application.",
+    };
+  }
+  if (callerCanonical === "admin" && targetCanonical === "super_admin") {
+    return {
+      allowed: false,
+      reason: "System Administrator cannot approve financial requests for a Super Admin.",
+    };
+  }
   return { allowed: true };
 }
 

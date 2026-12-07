@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
+import { useEffect, useState, useCallback, type ReactNode } from "react";
 import { supabase } from "./supabaseClient";
 import { useAuth } from "../auth/AuthContext";
 import {
@@ -8,20 +8,9 @@ import {
   DEFAULT_BUSINESS_PROFILE,
   DEFAULT_BANK_ACCOUNTS,
 } from "../types/businessProfile";
+import { BusinessProfileContext, useBusinessProfile } from "./businessProfileContextBase";
 
-interface BusinessProfileContextType {
-  profile: BusinessProfile;
-  bankAccounts: BusinessBankAccount[];
-  defaultBankAccount: BusinessBankAccount | null;
-  publicProfile: PublicBusinessProfile;
-  isLoading: boolean;
-  error: string | null;
-  refetch: () => Promise<void>;
-  updateProfile: (profile: Partial<BusinessProfile>) => Promise<{ success: boolean; error?: string }>;
-  updateBankAccounts: (accounts: BusinessBankAccount[]) => Promise<{ success: boolean; error?: string }>;
-}
-
-const BusinessProfileContext = createContext<BusinessProfileContextType | null>(null);
+export { useBusinessProfile };
 
 export function BusinessProfileProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -226,23 +215,4 @@ export function BusinessProfileProvider({ children }: { children: ReactNode }) {
       {children}
     </BusinessProfileContext.Provider>
   );
-}
-
-export function useBusinessProfile() {
-  const ctx = useContext(BusinessProfileContext);
-  if (!ctx) {
-    // Return graceful fallback state if accessed outside provider
-    return {
-      profile: DEFAULT_BUSINESS_PROFILE,
-      bankAccounts: DEFAULT_BANK_ACCOUNTS,
-      defaultBankAccount: DEFAULT_BANK_ACCOUNTS[0],
-      publicProfile: DEFAULT_BUSINESS_PROFILE,
-      isLoading: false,
-      error: null,
-      refetch: async () => {},
-      updateProfile: async () => ({ success: false, error: "Provider not mounted" }),
-      updateBankAccounts: async () => ({ success: false, error: "Provider not mounted" }),
-    };
-  }
-  return ctx;
 }

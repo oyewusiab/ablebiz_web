@@ -18,8 +18,15 @@ export function SpinLauncherButton() {
   const { pathname } = useLocation();
   const [dismissed, setDismissed] = useState<boolean>(() => isDismissedInitially());
 
-  // Never show on admin routes, feedback survey, or while modal is already open
-  if (dismissed || isSpinOpen || pathname.startsWith("/admin") || pathname === "/feedback") {
+  // Keep Spin & Win accessible without obstructing Admin Suite, survey, or dedicated enquiry/booking forms
+  if (
+    dismissed ||
+    isSpinOpen ||
+    pathname.startsWith("/admin") ||
+    pathname === "/feedback" ||
+    pathname === "/contact" ||
+    pathname === "/book-consultation"
+  ) {
     return null;
   }
 
@@ -33,7 +40,7 @@ export function SpinLauncherButton() {
   };
 
   return (
-    <div className="fixed bottom-5 left-5 z-40 flex items-center gap-1 rounded-2xl bg-[#0A2558] p-1 text-white shadow-lg ring-1 ring-amber-400/40">
+    <div className="fixed bottom-4 left-4 z-40 flex items-center gap-1 rounded-2xl bg-[#0A2558] p-1 text-white shadow-lg ring-1 ring-amber-400/40 sm:bottom-5 sm:left-5">
       <button
         type="button"
         onClick={() => openSpin("floating_launcher")}

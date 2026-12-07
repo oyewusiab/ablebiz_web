@@ -50,7 +50,7 @@ export function TrustVerificationSection({
               })}
             </div>
 
-            <div className="mt-4 text-xs font-semibold text-amber-700">
+            <div className="mt-4 text-xs font-semibold text-amber-800">
               Tip: Ask us anything — timeline, requirements, or costs — we’ll respond clearly.
             </div>
           </div>
@@ -66,7 +66,7 @@ export function TrustVerificationSection({
                     key={s.label}
                     className="rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200/80"
                   >
-                    <div className="text-xs font-semibold text-slate-500">{s.label}</div>
+                    <div className="text-xs font-semibold text-slate-600">{s.label}</div>
                     <div className="mt-1 text-xl font-extrabold text-[color:var(--ablebiz-primary)]">
                       {s.value}
                     </div>

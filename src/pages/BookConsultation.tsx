@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   CalendarDays,
   Clock,
@@ -12,14 +12,51 @@ import {
   ShieldCheck,
   MessageSquare,
 } from "lucide-react";
+import { Seo } from "../components/Seo";
+import { buildBreadcrumbSchema } from "../lib/seo/structuredData";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 import { supabase } from "../lib/supabaseClient";
-import { generateAppointmentReferenceCode, minutesToTimeString, timeStringToMinutes } from "../lib/scheduling/schedulingService";
 import { MeetingLocationType } from "../lib/scheduling/types";
-import { OFFICIAL_BUSINESS_EMAIL_CONFIG } from "../lib/communications/emailConfig";
 
-interface PublicSlot {
-  time: string;
-  available: boolean;
+function mapBookingError(err: any): string {
+  const raw = String(err?.message || err?.details || "").toLowerCase();
+  if (raw.includes("duplicate_booking_slot")) {
+    return "A booking already exists for this phone number or email at the selected date and time. Use Check Booking Status or pick another slot.";
+  }
+  if (raw.includes("booking_rate_limit_exceeded")) {
+    return "Too many booking requests were submitted recently for this contact. Please continue with our team on WhatsApp.";
+  }
+  if (raw.includes("booking_burst_limit_exceeded")) {
+    return "Online booking volume is temporarily high. Please wait a few minutes or continue with our team on WhatsApp below.";
+  }
+  if (raw.includes("appointment_date_required") || raw.includes("appointment_date_out_of_range")) {
+    return "Please choose a valid consultation date between today and 90 days ahead.";
+  }
+  if (raw.includes("start_time_required") || raw.includes("invalid_time_slot")) {
+    return "Please select an available business-hours time slot between 08:00 and 17:00 WAT.";
+  }
+  if (raw.includes("invalid_appointment_type")) {
+    return "Please select a valid consultation category from the list.";
+  }
+  if (raw.includes("invalid_meeting_location")) {
+    return "Please select a supported consultation channel (Office, Google Meet, or Phone Call).";
+  }
+  if (raw.includes("invalid_timezone")) {
+    return "Consultation timezone could not be validated. Please refresh and try again.";
+  }
+  if (raw.includes("phone_invalid") || raw.includes("phone_required")) {
+    return "Please enter a valid reachable phone number (7 to 16 digits).";
+  }
+  if (raw.includes("email_invalid")) {
+    return "Please enter a valid email address or leave the email field blank.";
+  }
+  if (raw.includes("name_required") || raw.includes("name_too_long")) {
+    return "Please enter your full name (2 to 120 characters).";
+  }
+  if (raw.includes("purpose_too_long")) {
+    return "Your consultation brief is too long (maximum 1,000 characters).";
+  }
+  return "We could not save your consultation booking right now. Please try again or reach our desk directly on WhatsApp below.";
 }
 
 const PUBLIC_APPOINTMENT_TYPES = [
@@ -81,52 +118,44 @@ export function BookConsultationPage() {
 
     setIsSubmitting(true);
     try {
+      if (!supabase) {
+        setErrorMessage(
+          "Online booking is temporarily unavailable. Please chat with our support desk on WhatsApp to confirm your consultation slot."
+        );
+        return;
+      }
+
       const typeObj = PUBLIC_APPOINTMENT_TYPES.find((t) => t.id === selectedType);
-      const duration = typeObj?.duration || 45;
-      const startMins = timeStringToMinutes(selectedTime);
-      const endMins = startMins + duration;
-      const endTime = minutesToTimeString(endMins);
 
-      const referenceCode = generateAppointmentReferenceCode();
+      const { data, error } = await supabase.rpc("ablebiz_create_public_booking", {
+        p_client_name: clientName.trim(),
+        p_client_phone: clientPhone.trim(),
+        p_client_email: clientEmail.trim() || null,
+        p_appointment_type: selectedType,
+        p_appointment_date: selectedDate,
+        p_start_time: selectedTime,
+        p_meeting_location: meetingLocation,
+        p_purpose: purpose.trim() || null,
+        p_timezone: "Africa/Lagos",
+      });
 
-      const bookingData = {
-        reference_code: referenceCode,
-        title: `${typeObj?.name || "Consultation"} — ${clientName.trim()}`,
-        client_contact_name: clientName.trim(),
-        client_contact_phone: clientPhone.trim(),
-        client_contact_email: clientEmail.trim() || null,
-        appointment_date: selectedDate,
-        start_time: selectedTime,
-        end_time: endTime,
-        duration_minutes: duration,
-        timezone: "Africa/Lagos",
-        meeting_location: meetingLocation,
-        purpose: purpose.trim() || null,
-        status: "scheduled",
-        is_public_booking: true,
-      };
-
-      if (supabase) {
-        await supabase.from("appointments").insert([bookingData]);
+      if (error || !data || !data.id || !data.reference_code) {
+        setErrorMessage(mapBookingError(error));
+        return;
       }
 
       setBookingSuccess({
-        ...bookingData,
-        typeName: typeObj?.name,
+        ...data,
+        typeName: data.type_name || typeObj?.name,
+        client_contact_name: clientName.trim(),
+        client_contact_phone: clientPhone.trim(),
+      });
+      trackAnalyticsEvent("booking_complete", {
+        service_name: data.type_name || typeObj?.name || selectedType,
+        meeting_location: meetingLocation,
       });
     } catch (err: any) {
-      console.warn("Client booking notice:", err);
-      // Fallback display if table not yet migrated
-      const typeObj = PUBLIC_APPOINTMENT_TYPES.find((t) => t.id === selectedType);
-      setBookingSuccess({
-        reference_code: generateAppointmentReferenceCode(),
-        title: typeObj?.name || "Consultation",
-        appointment_date: selectedDate,
-        start_time: selectedTime,
-        meeting_location: meetingLocation,
-        client_contact_name: clientName,
-        client_contact_phone: clientPhone,
-      });
+      setErrorMessage(mapBookingError(err));
     } finally {
       setIsSubmitting(false);
     }
@@ -144,30 +173,48 @@ export function BookConsultationPage() {
 
     setLookupLoading(true);
     try {
-      if (supabase) {
-        const { data, error } = await supabase
-          .from("appointments")
-          .select("reference_code, title, appointment_date, start_time, end_time, meeting_location, status")
-          .eq("reference_code", lookupRef.trim().toUpperCase())
-          .single();
-
-        if (error || !data) {
-          setLookupError("No booking found with the provided reference code. Please verify and try again.");
-        } else {
-          setLookupResult(data);
-        }
-      } else {
-        setLookupError("Booking lookup service is temporarily unreachable.");
+      if (!supabase) {
+        setLookupError("Booking lookup service is temporarily unreachable. Please contact us on WhatsApp.");
+        return;
       }
-    } catch (err: any) {
-      setLookupError("Could not retrieve booking details.");
+
+      const { data, error } = await supabase.rpc("ablebiz_lookup_public_booking", {
+        p_reference_code: lookupRef.trim().toUpperCase(),
+      });
+
+      if (error) {
+        const msg = String(error.message || "").toLowerCase();
+        if (msg.includes("invalid_reference_code")) {
+          setLookupError("Please enter a valid appointment reference code (e.g. APT-2026-XXXXXX).");
+        } else {
+          setLookupError("Could not retrieve booking details right now. Please try again or contact us on WhatsApp.");
+        }
+      } else if (!data) {
+        setLookupError("No booking found with the provided reference code. Please verify and try again.");
+      } else {
+        setLookupResult(data);
+      }
+    } catch {
+      setLookupError("Could not retrieve booking details right now. Please contact us on WhatsApp.");
     } finally {
       setLookupLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-12 px-4 sm:px-6 lg:px-8">
+    <>
+      <Seo
+        title="Book a Business Consultation | ABLEBIZ"
+        description="Schedule an online or in-person consultation with ABLEBIZ for CAC business registration, company incorporation, NGOs, SCUML, or annual returns."
+        path="/book-consultation"
+        schemas={[
+          buildBreadcrumbSchema([
+            { name: "Home", path: "/" },
+            { name: "Book Consultation", path: "/book-consultation" },
+          ]),
+        ]}
+      />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-2xl mx-auto">
         {/* Header Branding */}
         <div className="text-center mb-8">
@@ -272,9 +319,27 @@ export function BookConsultationPage() {
             ) : (
               <form onSubmit={handleBookingSubmit} className="space-y-5 text-xs">
                 {errorMessage && (
-                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{errorMessage}</span>
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 space-y-2"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>{errorMessage}</span>
+                    </div>
+                    <div>
+                      <a
+                        href={`https://wa.me/2348160486023?text=${encodeURIComponent(
+                          `Hello ABLEBIZ, I would like to book a consultation for ${selectedDate} at ${selectedTime} (${meetingLocation}). Name: ${clientName || "N/A"}, Phone: ${clientPhone || "N/A"}.`
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 underline underline-offset-2 hover:text-emerald-800"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        Continue via WhatsApp Support Desk
+                      </a>
+                    </div>
                   </div>
                 )}
 
@@ -457,7 +522,7 @@ export function BookConsultationPage() {
               </div>
 
               {lookupError && (
-                <div className="p-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs">
+                <div role="alert" className="p-3 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs">
                   {lookupError}
                 </div>
               )}
@@ -489,5 +554,6 @@ export function BookConsultationPage() {
         )}
       </div>
     </div>
+    </>
   );
 }

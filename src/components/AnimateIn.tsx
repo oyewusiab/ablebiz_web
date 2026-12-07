@@ -7,7 +7,8 @@ export function AnimateIn({
   delayMs = 0,
 }: PropsWithChildren<{ className?: string; delayMs?: number }>) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [visible, setVisible] = useState(false);
+  // Start visible for SSR / initial paint so crawlers and above-the-fold users never see opacity-0 content
+  const [visible, setVisible] = useState(true);
 
   useEffect(() => {
     const el = ref.current;

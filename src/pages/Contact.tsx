@@ -2,6 +2,11 @@ import { Mail, MapPin, MessageCircle, Phone, Send } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { Seo } from "../components/Seo";
+import {
+  buildBreadcrumbSchema,
+  buildLocalBusinessSchema,
+} from "../lib/seo/structuredData";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 import { PageHero } from "../components/PageHero";
 import { Container } from "../components/ui/Container";
 import { Card, CardBody } from "../components/ui/Card";
@@ -35,9 +40,16 @@ export function ContactPage() {
   return (
     <>
       <Seo
-        title="Contact ABLEBIZ Business Services | Abeokuta, Ogun State"
-        description="Contact ABLEBIZ Business Services via WhatsApp, phone, or our consultation form. Physical office at Along M.K.O. Abiola Way, Leme, Abeokuta. Nationwide digital service delivery."
+        title="Contact ABLEBIZ Business Services Limited | Abeokuta & Nationwide"
+        description="Contact ABLEBIZ via WhatsApp, phone, or our consultation form. Physical office along M.K.O. Abiola Way, Leme, Abeokuta — serving clients nationwide."
         path="/contact"
+        schemas={[
+          buildLocalBusinessSchema(),
+          buildBreadcrumbSchema([
+            { name: "Home", path: "/" },
+            { name: "Contact", path: "/contact" },
+          ]),
+        ]}
         keywords={[
           "contact ABLEBIZ Abeokuta",
           "business registration office Abeokuta",
@@ -91,7 +103,8 @@ export function ContactPage() {
                 href={whatsapp}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700"
+                onClick={() => trackAnalyticsEvent("whatsapp_click", { cta_location: "contact_card" })}
+                className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-800"
               >
                 <MessageCircle className="h-4 w-4" /> Open WhatsApp Chat
               </a>
@@ -133,6 +146,7 @@ export function ContactPage() {
               </div>
               <a
                 href={`tel:${site.phone}`}
+                onClick={() => trackAnalyticsEvent("phone_click", { cta_location: "contact_card" })}
                 className="mt-4 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-4 text-xs font-bold text-slate-950 shadow-xs hover:from-amber-600 hover:to-amber-700"
               >
                 <Phone className="h-4 w-4" /> Call {site.phoneDisplay}
@@ -214,11 +228,12 @@ export function ContactPage() {
                   />
                 </div>
                 <CardBody className="p-5">
-                  <div className="text-sm font-extrabold text-[color:var(--ablebiz-primary)]">
+                  <h2 className="text-sm font-extrabold text-[color:var(--ablebiz-primary)]">
                     Visit Our Office
-                  </div>
+                  </h2>
                   <p className="mt-1.5 text-xs sm:text-sm text-slate-600 leading-relaxed">
-                    Physical office available along M.K.O. Abiola Way, Leme, Abeokuta. In-person consultations welcomed Monday through Friday during business hours.
+                    Physical office available along M.K.O. Abiola Way, Leme, Abeokuta, Ogun State.
+                    Office hours: Monday – Friday, 8:30 AM – 5:00 PM (WAT). Nationwide digital consultations available across Nigeria.
                   </p>
                 </CardBody>
               </Card>

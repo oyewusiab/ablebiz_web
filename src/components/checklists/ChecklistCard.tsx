@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { Checklist } from "../../content/checklists";
 import { Button } from "../ui/Button";
 import { Card, CardBody } from "../ui/Card";
-import { LeadMagnetModal } from "./LeadMagnetModal";
+
+const LazyLeadMagnetModal = lazy(() =>
+  import("./LeadMagnetModal").then((m) => ({ default: m.LeadMagnetModal }))
+);
 
 type Props = {
   checklist: Checklist;
@@ -43,7 +46,11 @@ export function ChecklistCard({ checklist }: Props) {
         </CardBody>
       </Card>
 
-      {open ? <LeadMagnetModal checklist={checklist} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <Suspense fallback={null}>
+          <LazyLeadMagnetModal checklist={checklist} onClose={() => setOpen(false)} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

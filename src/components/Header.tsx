@@ -4,6 +4,7 @@ import { ArrowRight, Menu, Phone, X } from "lucide-react";
 import { useSiteConfig } from "../referrals/siteConfig";
 import { Button } from "./ui/Button";
 import { cn } from "../utils/cn";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 
 const nav = [
   { to: "/", label: "Home" },
@@ -37,6 +38,9 @@ export function Header() {
           <img
             src="/images/ablebiz-logo.png"
             alt="ABLEBIZ Business Services Limited"
+            width={512}
+            height={142}
+            decoding="async"
             className="h-12 md:h-14 lg:h-15 w-auto object-contain transition-transform duration-200 group-hover:scale-105"
           />
         </Link>
@@ -63,6 +67,7 @@ export function Header() {
         <div className="hidden items-center gap-3 md:flex shrink-0">
           <a
             href={`tel:${site.phone}`}
+            onClick={() => trackAnalyticsEvent("phone_click", { cta_location: "header_desktop" })}
             className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[color:var(--ablebiz-primary)] no-underline ring-1 ring-slate-200 hover:bg-slate-50 transition shadow-xs"
           >
             <Phone className="h-4 w-4 text-[color:var(--ablebiz-cta)]" />

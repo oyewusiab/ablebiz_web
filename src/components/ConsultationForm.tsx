@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { MessageCircle, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
-import { buildWhatsAppLink, site } from "../content/site";
+import { buildWhatsAppLink } from "../content/site";
 import { useSiteConfig } from "../referrals/siteConfig";
-import { rpcCreateConsultationRequest } from "../lib/supabaseApi";
+import { getSessionAttribution } from "../lib/analytics/utm";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 import { Card, CardBody } from "./ui/Card";
 import { Button } from "./ui/Button";
 
@@ -73,8 +74,14 @@ export function ConsultationForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionSuccess, setSubmissionSuccess] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    name?: string;
+    phone?: string;
+    email?: string;
+  }>({});
   const [generatedRefCode, setGeneratedRefCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const submitLockRef = useRef(false);
 
   const toggleReminderTopic = (topic: string) => {
     setSelectedReminderTopics((prev) =>
@@ -136,12 +143,6 @@ export function ConsultationForm({
 
   const whatsapp = useMemo(() => buildWhatsAppLink(summaryText), [summaryText]);
 
-  const mailto = useMemo(() => {
-    const subject = encodeURIComponent(`Consultation Request – ${serviceNeeded}`);
-    const body = encodeURIComponent(summaryText);
-    return `mailto:${site.email}?subject=${subject}&body=${body}`;
-  }, [serviceNeeded, summaryText]);
-
   const copySummary = async () => {
     try {
       await navigator.clipboard.writeText(summaryText);
@@ -177,27 +178,66 @@ export function ConsultationForm({
     return list;
   };
 
+  const validateFields = () => {
+    const errors: { name?: string; phone?: string; email?: string } = {};
+    const trimmedName = name.trim();
+    const trimmedPhone = phone.trim();
+    const trimmedEmail = email.trim();
+    const phoneDigits = trimmedPhone.replace(/\D/g, "");
+
+    if (trimmedName.length < 2) {
+      errors.name = "Please enter your full name.";
+    }
+    if (phoneDigits.length < 7) {
+      errors.phone = "Please enter a valid reachable phone or WhatsApp number.";
+    }
+    if (!trimmedEmail) {
+      errors.email = "Please enter your email address so we can send your quote and confirmation.";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      errors.email = "Please enter a valid email address (e.g. name@example.com).";
+    }
+
+    return errors;
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim() || !email.trim()) return;
+    if (submitLockRef.current || isSubmitting) return;
 
+    const errors = validateFields();
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setSubmissionError("Please complete the highlighted required fields before submitting.");
+      return;
+    }
+
+    submitLockRef.current = true;
     setIsSubmitting(true);
     setSubmissionError(null);
 
-    // Extract UTM parameters if present
+    // Combine current query string UTM parameters with persisted first-touch session attribution
     const searchParams = new URLSearchParams(location.search);
-    const utmSource = searchParams.get('utm_source') || undefined;
-    const utmMedium = searchParams.get('utm_medium') || undefined;
-    const utmCampaign = searchParams.get('utm_campaign') || undefined;
+    const sessionAttr = getSessionAttribution();
+    const utmSource = searchParams.get("utm_source") || sessionAttr.utm_source || undefined;
+    const utmMedium = searchParams.get("utm_medium") || sessionAttr.utm_medium || undefined;
+    const utmCampaign = searchParams.get("utm_campaign") || sessionAttr.utm_campaign || undefined;
 
     try {
+      // Dynamic import keeps Supabase client out of initial public page JS payload
+      const { rpcCreateConsultationRequest } = await import("../lib/supabaseApi");
+
       // 1. Authoritative submission into Supabase Suite database
       const result = await rpcCreateConsultationRequest({
         name: name.trim(),
         email: email.trim(),
         phone: phone.trim(),
         serviceNeeded: serviceNeeded.trim(),
-        preferredContactMethod: preferredContact === "WhatsApp" ? "whatsapp" : preferredContact === "Email" ? "email" : "phone",
+        preferredContactMethod:
+          preferredContact === "WhatsApp"
+            ? "whatsapp"
+            : preferredContact === "Email"
+              ? "email"
+              : "phone",
         urgency: mapUrgencyToEnum(urgency),
         budget: mapBudgetToEnum(budgetRange),
         message: message.trim() || undefined,
@@ -215,6 +255,12 @@ export function ConsultationForm({
         setGeneratedRefCode(result.referral_code);
       }
 
+      trackAnalyticsEvent("consultation_submit", {
+        service_name: serviceNeeded.trim(),
+        preferred_contact: preferredContact,
+        cta_location: source || location.pathname,
+      });
+
       setSubmissionSuccess(true);
     } catch (err: any) {
       console.error("[ConsultationForm] Submission failed:", err);
@@ -223,6 +269,7 @@ export function ConsultationForm({
       );
     } finally {
       setIsSubmitting(false);
+      submitLockRef.current = false;
     }
   };
 
@@ -235,40 +282,90 @@ export function ConsultationForm({
         </div>
         <p className="mt-2 text-sm text-slate-700">{subtitle}</p>
 
-        <form onSubmit={submit} className="mt-6 grid gap-4">
+        <form onSubmit={submit} noValidate className="mt-6 grid gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="grid gap-1 text-sm font-semibold text-slate-800">
-              Name
+              <span>
+                Name <span className="text-red-600" aria-hidden="true">*</span>
+              </span>
               <input
                 required
+                aria-required="true"
+                aria-invalid={Boolean(fieldErrors.name)}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="h-11 rounded-xl bg-white px-3 text-sm text-slate-900 border border-slate-300 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A2558]/20 focus:border-[#0A2558] transition-all"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                }}
+                className={`h-11 rounded-xl bg-white px-3 text-sm text-slate-900 border placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                  fieldErrors.name
+                    ? "border-red-500 focus:ring-red-200 focus:border-red-600"
+                    : "border-slate-300 focus:ring-[#0A2558]/20 focus:border-[#0A2558]"
+                }`}
                 placeholder="Your full name"
               />
+              {fieldErrors.name ? (
+                <span role="alert" className="text-xs font-medium text-red-600">
+                  {fieldErrors.name}
+                </span>
+              ) : null}
             </label>
             <label className="grid gap-1 text-sm font-semibold text-slate-800">
-              Phone
+              <span>
+                Phone / WhatsApp <span className="text-red-600" aria-hidden="true">*</span>
+              </span>
               <input
                 required
+                type="tel"
+                aria-required="true"
+                aria-invalid={Boolean(fieldErrors.phone)}
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="h-11 rounded-xl bg-white px-3 text-sm text-slate-900 border border-slate-300 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A2558]/20 focus:border-[#0A2558] transition-all"
-                placeholder="e.g., 0816..."
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  if (fieldErrors.phone) setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                }}
+                className={`h-11 rounded-xl bg-white px-3 text-sm text-slate-900 border placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                  fieldErrors.phone
+                    ? "border-red-500 focus:ring-red-200 focus:border-red-600"
+                    : "border-slate-300 focus:ring-[#0A2558]/20 focus:border-[#0A2558]"
+                }`}
+                placeholder="e.g., 0816 048 6023"
               />
+              {fieldErrors.phone ? (
+                <span role="alert" className="text-xs font-medium text-red-600">
+                  {fieldErrors.phone}
+                </span>
+              ) : null}
             </label>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="grid gap-1 text-sm font-semibold text-slate-800">
-              Email
+              <span>
+                Email <span className="text-red-600" aria-hidden="true">*</span>
+              </span>
               <input
+                required
                 type="email"
+                aria-required="true"
+                aria-invalid={Boolean(fieldErrors.email)}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="h-11 rounded-xl bg-white px-3 text-sm text-slate-900 border border-slate-300 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0A2558]/20 focus:border-[#0A2558] transition-all"
-                placeholder="hello@..."
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                }}
+                className={`h-11 rounded-xl bg-white px-3 text-sm text-slate-900 border placeholder:text-slate-400 focus:outline-none focus:ring-2 transition-all ${
+                  fieldErrors.email
+                    ? "border-red-500 focus:ring-red-200 focus:border-red-600"
+                    : "border-slate-300 focus:ring-[#0A2558]/20 focus:border-[#0A2558]"
+                }`}
+                placeholder="you@example.com"
               />
+              {fieldErrors.email ? (
+                <span role="alert" className="text-xs font-medium text-red-600">
+                  {fieldErrors.email}
+                </span>
+              ) : null}
             </label>
             <label className="grid gap-1 text-sm font-semibold text-slate-800">
               Service Needed

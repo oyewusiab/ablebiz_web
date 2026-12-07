@@ -3,7 +3,7 @@ import type { Checklist } from "../../content/checklists";
 import { services } from "../../content/services";
 import { buildWhatsAppLink } from "../../content/site";
 import { downloadChecklistPdf } from "../../utils/checklistPdf";
-import { rpcCreateChecklistDownload } from "../../lib/supabaseApi";
+import { trackAnalyticsEvent } from "../../lib/analytics/ga4";
 import { Button } from "../ui/Button";
 import { Card, CardBody } from "../ui/Card";
 import { AlertCircle, Loader2 } from "lucide-react";
@@ -37,7 +37,11 @@ export function LeadMagnetModal({ checklist, onClose }: Props) {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim() || !email.trim()) return;
+    if (isSubmitting) return;
+    if (!name.trim() || !phone.trim() || !email.trim()) {
+      setErrorMsg("Please fill in your name, phone number, and email address to download this checklist.");
+      return;
+    }
 
     setIsSubmitting(true);
     setErrorMsg(null);
@@ -50,6 +54,7 @@ export function LeadMagnetModal({ checklist, onClose }: Props) {
     }
 
     try {
+      const { rpcCreateChecklistDownload } = await import("../../lib/supabaseApi");
       await rpcCreateChecklistDownload({
         name: name.trim(),
         email: email.trim(),
@@ -60,7 +65,11 @@ export function LeadMagnetModal({ checklist, onClose }: Props) {
         pagePath: typeof window !== "undefined" ? window.location.pathname : undefined,
       });
 
-      downloadChecklistPdf(checklist);
+      await downloadChecklistPdf(checklist);
+      trackAnalyticsEvent("checklist_download", {
+        checklist_id: checklist.id,
+        service_name: interest,
+      });
       if (sendToWhatsApp) {
         window.open(whatsapp, "_blank", "noreferrer");
       }

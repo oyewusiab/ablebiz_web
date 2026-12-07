@@ -3,6 +3,11 @@ import { Link, useLocation } from "react-router-dom";
 import { Gift, MessageCircle } from "lucide-react";
 import { buildWhatsAppLink } from "../content/site";
 import { Seo } from "../components/Seo";
+import {
+  buildBreadcrumbSchema,
+  buildServiceCatalogSchema,
+} from "../lib/seo/structuredData";
+import { trackAnalyticsEvent } from "../lib/analytics/ga4";
 import { PageHero } from "../components/PageHero";
 import { Container } from "../components/ui/Container";
 import { Card, CardBody } from "../components/ui/Card";
@@ -38,9 +43,16 @@ export function ServicesPage() {
   return (
     <>
       <Seo
-        title="CAC Registration, Compliance, Business Support & Web Design Services"
-        description="Professional business services in Abeokuta and across Nigeria: CAC Business Name & Company Registration, NGOs, Annual Returns, SCUML, TIN, Bookkeeping & Business Support, and Web Development & Graphic Design."
+        title="CAC Registration, Compliance, Bookkeeping & Web Services | ABLEBIZ"
+        description="CAC Business Name & Company Registration, NGOs, SCUML, Annual Returns, Bookkeeping & Business Support, and Web & Graphic Design across Nigeria."
         path="/services"
+        schemas={[
+          buildServiceCatalogSchema(services),
+          buildBreadcrumbSchema([
+            { name: "Home", path: "/" },
+            { name: "Services", path: "/services" },
+          ]),
+        ]}
         keywords={[
           "CAC registration services",
           "register company Nigeria",
@@ -49,7 +61,7 @@ export function ServicesPage() {
           "NGO registration Nigeria",
           "SCUML certificate application",
           "TIN registration Nigeria",
-          "bookkeeping and business support Abeokuta",
+          "bookkeeping and business support Nigeria",
           "web development and graphic design Nigeria",
           "corporate affairs commission services",
         ]}
@@ -202,6 +214,12 @@ export function ServicesPage() {
                               href={whatsappUrl}
                               target="_blank"
                               rel="noreferrer"
+                              onClick={() =>
+                                trackAnalyticsEvent("whatsapp_click", {
+                                  service_name: s.title,
+                                  cta_location: "services_card",
+                                })
+                              }
                               className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 px-5 text-sm font-bold text-slate-950 shadow-sm hover:from-amber-600 hover:to-amber-700"
                             >
                               <MessageCircle className="h-4 w-4 text-slate-950" />
@@ -262,7 +280,7 @@ export function ServicesPage() {
               </p>
             </div>
             <div className="hidden text-xs font-semibold text-slate-500 md:block">
-              Lead magnets • Professional PDFs
+              Free Guides • Printable PDFs
             </div>
           </div>
 

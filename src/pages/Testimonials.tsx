@@ -1,5 +1,6 @@
 import { Quote } from "lucide-react";
 import { Seo } from "../components/Seo";
+import { buildBreadcrumbSchema } from "../lib/seo/structuredData";
 import { PageHero } from "../components/PageHero";
 import { Container } from "../components/ui/Container";
 import { Card, CardBody } from "../components/ui/Card";
@@ -10,9 +11,15 @@ export function TestimonialsPage() {
   return (
     <>
       <Seo
-        title="Testimonials"
-        description="Client testimonials for ABLEBIZ Business Services — professional, trustworthy CAC registration and compliance support in Nigeria."
+        title="Client Testimonials & Reviews | ABLEBIZ"
+        description="Read client testimonials for ABLEBIZ Business Services Limited — trusted CAC business registration, NGO setup, and compliance support across Nigeria."
         path="/testimonials"
+        schemas={[
+          buildBreadcrumbSchema([
+            { name: "Home", path: "/" },
+            { name: "Testimonials", path: "/testimonials" },
+          ]),
+        ]}
       />
 
       <PageHero
@@ -50,6 +57,9 @@ export function TestimonialsPage() {
                 <img
                   src="/images/testimonials/whatsapp-review-2.jpeg"
                   alt="WhatsApp review from Mr. Ekpenyong of Eksendeal Impart"
+                  width={720}
+                  height={707}
+                  decoding="async"
                   className="h-full w-full object-cover"
                   loading="lazy"
                 />
@@ -69,6 +79,9 @@ export function TestimonialsPage() {
                 <img
                   src="/images/testimonials/whatsapp-review-1.jpeg"
                   alt="WhatsApp review from Mrs. Idowu of Beehive Essence Limited"
+                  width={720}
+                  height={839}
+                  decoding="async"
                   className="h-full w-full object-cover"
                   loading="lazy"
                 />
