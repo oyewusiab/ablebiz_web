@@ -689,3 +689,5 @@ export function buildHrFinancialSummary(params: {
     activeDeductionsCount: (params.deductions || []).filter((d) => d.is_active).length,
   };
 }
+
+export type HrFinancialSummary = ReturnType<typeof buildHrFinancialSummary>;

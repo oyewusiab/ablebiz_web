@@ -38,12 +38,82 @@ export type HrManagementTab =
   | "announcements"
   | "reports"
   | "settings"
+  | "finance-overview"
   | "compensation"
   | "payroll"
   | "benefits"
   | "loans"
   | "deductions"
   | "finance-reports";
+
+export type HrNavigationCategoryId =
+  | "overview"
+  | "people"
+  | "finance"
+  | "time"
+  | "admin";
+
+export interface HrNavigationCategorySpec {
+  id: HrNavigationCategoryId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  tabs: HrManagementTab[];
+}
+
+/**
+ * Five logical enterprise HR Workspace navigation categories:
+ * A. Overview -> HR Overview dashboard
+ * B. People & Records -> Staff Directory, Documents, Announcements
+ * C. Compensation & Finance -> Financial Overview, Compensation, Payroll, Benefits & Welfare, Loans & Advances, Deductions, HR Finance Reports
+ * D. Time & Attendance -> Attendance, Leave Management
+ * E. Reports & Administration -> HR Reports, HR Settings
+ */
+export const HR_NAVIGATION_CATEGORIES: HrNavigationCategorySpec[] = [
+  {
+    id: "overview",
+    label: "Overview",
+    shortLabel: "Overview",
+    description: "Workforce KPIs, milestones & HR action summary",
+    tabs: ["overview"],
+  },
+  {
+    id: "people",
+    label: "People & Records",
+    shortLabel: "People",
+    description: "Staff directory, employment vault & announcements",
+    tabs: ["directory", "documents", "announcements"],
+  },
+  {
+    id: "finance",
+    label: "Compensation & Finance",
+    shortLabel: "Finance",
+    description: "Payroll, compensation, benefits, loans & deductions",
+    tabs: [
+      "finance-overview",
+      "compensation",
+      "payroll",
+      "benefits",
+      "loans",
+      "deductions",
+      "finance-reports",
+    ],
+  },
+  {
+    id: "time",
+    label: "Time & Attendance",
+    shortLabel: "Time",
+    description: "Daily attendance logs, corrections & leave governance",
+    tabs: ["attendance", "leave"],
+  },
+  {
+    id: "admin",
+    label: "Reports & Administration",
+    shortLabel: "Admin",
+    description: "Workforce analytics, exports & HR policy settings",
+    tabs: ["reports", "settings"],
+  },
+];
 
 export type HrPortalTab =
   | "profile"
@@ -374,7 +444,7 @@ export function canAccessHrManagementWorkspace(roleStr: string | null | undefine
 export function getDefaultHrManagementTab(roleStr: string | null | undefined): HrManagementTab {
   const perms = getHrPermissions(roleStr);
   if (perms.view_hr_overview) return "overview";
-  if (perms.view_hr_finance) return "payroll";
+  if (perms.view_hr_finance) return "finance-overview";
   return "overview";
 }
 
@@ -402,6 +472,8 @@ export function canAccessHrManagementTab(
       return perms.view_export_hr_reports;
     case "settings":
       return perms.configure_hr_policies;
+    case "finance-overview":
+      return perms.view_hr_finance;
     case "compensation":
       return perms.view_hr_finance;
     case "payroll":
@@ -423,6 +495,9 @@ export function getAllowedHrManagementTabs(roleStr: string | null | undefined): 
   const allTabs: HrManagementTab[] = [
     "overview",
     "directory",
+    "documents",
+    "announcements",
+    "finance-overview",
     "compensation",
     "payroll",
     "benefits",
@@ -431,16 +506,36 @@ export function getAllowedHrManagementTabs(roleStr: string | null | undefined): 
     "finance-reports",
     "attendance",
     "leave",
-    "documents",
-    "announcements",
     "reports",
     "settings",
   ];
   return allTabs.filter((tab) => canAccessHrManagementTab(roleStr, tab));
 }
 
+export function getAuthorizedHrCategories(
+  roleStr: string | null | undefined
+): Array<HrNavigationCategorySpec & { allowedTabs: HrManagementTab[] }> {
+  return HR_NAVIGATION_CATEGORIES.map((category) => ({
+    ...category,
+    allowedTabs: category.tabs.filter((tab) => canAccessHrManagementTab(roleStr, tab)),
+  })).filter((category) => category.allowedTabs.length > 0);
+}
+
+export function getHrCategoryForTab(tab: HrManagementTab): HrNavigationCategoryId {
+  const found = HR_NAVIGATION_CATEGORIES.find((cat) => cat.tabs.includes(tab));
+  return found ? found.id : "overview";
+}
+
 export function isHrFinancialTab(tab: HrManagementTab): boolean {
-  return ["compensation", "payroll", "benefits", "loans", "deductions", "finance-reports"].includes(tab);
+  return [
+    "finance-overview",
+    "compensation",
+    "payroll",
+    "benefits",
+    "loans",
+    "deductions",
+    "finance-reports",
+  ].includes(tab);
 }
 
 /**

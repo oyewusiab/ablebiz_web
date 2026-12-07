@@ -13,6 +13,17 @@ export interface HrCallerAccess {
   canViewHrDocuments: boolean;
   canManageHrDocuments: boolean;
   canPostAnnouncements: boolean;
+  // HR Financial Management scoped access (derived strictly from HR_PERMISSION_MATRIX)
+  canViewHrFinance: boolean;
+  canManageCompensation: boolean;
+  canConfigurePayrollRules: boolean;
+  canPreparePayroll: boolean;
+  canApprovePayroll: boolean;
+  canConfirmPayrollPayment: boolean;
+  canManageDeductions: boolean;
+  canApproveLoansBenefits: boolean;
+  canDisburseLoansBenefits: boolean;
+  canViewHrFinancialReports: boolean;
 }
 
 export type SuiteModuleId =
@@ -37,6 +48,10 @@ export type SuiteModuleId =
   | "reports"
   | "hr_workspace"
   | "hr"
+  | "hr_finance"
+  | "payroll"
+  | "employee_self_service"
+  | "ai_secretary"
   | "staff_rbac"
   | "team"
   | "audit_logs"

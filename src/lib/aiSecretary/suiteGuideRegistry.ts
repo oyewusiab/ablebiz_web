@@ -884,6 +884,172 @@ export const SUITE_GUIDE_TOPICS: GuideTopicEntry[] = [
       { label: "Operational bottlenecks", prompt: "What are our major operational bottlenecks?" },
     ],
   },
+
+  {
+    id: "guide_hr_compensation_structure",
+    moduleId: "hr_finance",
+    title: "How to Create Salary Structures & Update Employee Compensation",
+    route: "/admin/hr/compensation",
+    routeLabel: "HR Compensation & Salary Structures",
+    keywords: [
+      "salary structure",
+      "update salary",
+      "employee compensation",
+      "revise compensation",
+      "basic salary",
+      "housing allowance",
+      "transport allowance",
+      "compensation history",
+    ],
+    questionPatterns: [
+      /(?:where|how)\s+(?:can\s+i|do\s+i|to)\s+(?:update|change|set|revise|manage|configure)\s+(?:an\s+)?(?:employee'?s?\s+)?(?:salary|salary\s+structure|compensation|remuneration)/i,
+      /salary\s+structure\s+(?:guide|workflow|setup)/i,
+    ],
+    summary:
+      "Employee salary structures and effective-dated compensation packages are managed in **Human Resources → Compensation & Finance → Compensation** (`/admin/hr/compensation`). Historical salary records are preserved automatically for auditability.",
+    prerequisites: [
+      "Requires `Super Admin` or `System Administrator` role (`manage_compensation` permission).",
+      "System Administrators cannot revise a `Super Admin` compensation record.",
+    ],
+    steps: [
+      "Open **TEAM → HR Workspace** (`/admin/hr/overview`), click the **Compensation & Finance** category, and select **Compensation** (`/admin/hr/compensation`).",
+      "**To create a reusable pay grade:** Click **New Salary Structure**, enter a unique Code (e.g., `GRD-01`), Name, Default Basic Salary, Housing Allowance, and Transport Allowance, then save.",
+      "**To assign or revise an employee's compensation:** Click **Set / Revise Compensation** (or click **Revise** on an existing row).",
+      "Select the employee, optionally pick a Salary Structure template, verify Basic Salary, Housing, Transport, Other Allowances, Bonus/Commission eligibility, Effective Date, and Change Reason.",
+      "Click **Save Compensation**. The server RPC (`hr_upsert_employee_compensation`) closes the prior active record with an `effective_to` date and inserts the new active snapshot without deleting history.",
+    ],
+    requiredFieldsAndValidation: [
+      "**Employee**, **Basic Salary (>= 0)**, and **Effective From** date are mandatory.",
+      "Every salary revision is logged in `audit_logs` and preserved in **Compensation Audit History**.",
+    ],
+    postSubmissionBehavior: [
+      "Supersedes the employee's prior `is_current = true` compensation row and activates the new package.",
+      "Updates the live Monthly Gross Commitment used when generating the next monthly payroll run.",
+    ],
+    roleAndApprovalRules: [
+      "**Can Manage Compensation:** `Super Admin` (all staff), `System Administrator` (non-Super Admin staff).",
+      "**Read-Only:** `Accounts Officer` (can view for payroll preparation).",
+      "**Restricted:** `Operations Manager` and ordinary staff cannot access other employees' compensation records.",
+    ],
+    troubleshootingMissingOrFailed: [
+      "If **Set / Revise Compensation** is hidden, your role is `Accounts Officer` (read-only on compensation setup) or lacks HR Finance permissions.",
+      "Never update compensation directly from AI Secretary chat — always use the confirmed form in `/admin/hr/compensation`.",
+    ],
+    relatedPrompts: [
+      { label: "Active compensation summary", prompt: "Show current employee compensation summary" },
+      { label: "Monthly payroll summary", prompt: "Give me a summary of this month's payroll" },
+    ],
+  },
+
+  {
+    id: "guide_hr_payroll_workflow",
+    moduleId: "payroll",
+    title: "How to Prepare, Approve & Confirm Payment for Monthly Payroll",
+    route: "/admin/hr/payroll",
+    routeLabel: "HR Payroll & Payslips",
+    keywords: [
+      "payroll",
+      "payroll run",
+      "approve payroll",
+      "confirm payroll payment",
+      "payslip",
+      "payslips",
+      "unpaid payroll",
+      "statutory rules",
+      "paye",
+      "pension",
+    ],
+    questionPatterns: [
+      /(?:how|where)\s+(?:do\s+i|can\s+i|to)\s+(?:run|create|prepare|submit|approve|pay|confirm|process)\s+(?:monthly\s+)?payroll/i,
+      /payroll\s+(?:workflow|process|approval|steps)/i,
+    ],
+    summary:
+      "Monthly payroll in **Human Resources → Compensation & Finance → Payroll** (`/admin/hr/payroll`) enforces a strict 4-stage lifecycle: **Draft → In Review → Approved (Unpaid) → Paid & Posted to Finance**. Approved payroll is **never** automatically marked paid.",
+    prerequisites: [
+      "Active employee compensation records configured in `/admin/hr/compensation`.",
+      "**Prepare/Submit:** `Super Admin`, `Admin`, or `Accounts Officer`. **Approve:** `Super Admin` only. **Confirm Payment:** `Accounts Officer` or `Super Admin`.",
+    ],
+    steps: [
+      "Open **HR Workspace → Compensation & Finance → Payroll** (`/admin/hr/payroll`).",
+      "Click **Create Monthly Payroll Run**, select the Year, Month, Pay Date, and notes, and generate the **Draft** run.",
+      "Review each employee's Basic, Allowances, Gross, Deductions (including active repaying loan installments), and Net Pay. Toggle Exclude/Include if needed.",
+      "Click **Submit for Approval** (and confirm in the dialog) to move the run to **In Review**.",
+      "The **Managing Director (`super_admin`)** reviews totals and clicks **Approve Payroll (Mark Unpaid)**. This locks items, generates employee payslips, and posts a confirmed liability into Finance **Cash Flow Forecast** (`projected_expenses`).",
+      "Once bank transfers are executed, **Finance (`accounts_officer` or `super_admin`)** clicks **Confirm Payment & Post Expense**, enters the bank payment reference and date, and confirms. This posts a **single** Finance Expense (`staff_payroll`), marks payslips **PAID**, and applies payroll-linked loan repayments.",
+    ],
+    requiredFieldsAndValidation: [
+      "Only one non-cancelled payroll run is allowed per calendar month (`period_year`, `period_month`).",
+      "All 4 Nigerian statutory templates (`NG_PAYE_PROGRESSIVE`, `NG_PENSION_CONTRIBUTION`, `NG_NHF_CONTRIBUTION`, `NG_NHIS_CONTRIBUTION`) default to **disabled** (`is_active = false`, `₦0.00`) until validated by Management & Finance.",
+    ],
+    postSubmissionBehavior: [
+      "Approval creates persisted `hr_payslips` records (status `unpaid`) and a `confirmed` `projected_expenses` entry.",
+      "Payment confirmation creates a single `expenses` record (category `staff_payroll`), marks `projected_expenses` `paid`, updates payslips to `paid`, and records `hr_loan_repayments`.",
+    ],
+    roleAndApprovalRules: [
+      "**Prepare & Submit:** `Super Admin`, `Admin`, `Accounts Officer`.",
+      "**Approve Payroll Run:** `Super Admin` exclusively (maker-checker enforced).",
+      "**Confirm Payment & Post Expense:** `Accounts Officer` or `Super Admin`.",
+    ],
+    troubleshootingMissingOrFailed: [
+      "If a payroll run is Approved but still shows UNPAID, Finance must complete **Confirm Payment & Post Expense** with the actual bank reference.",
+      "Employees can download their PDF payslips from **My Staff Portal → My Pay & Payslips** (`/admin/hr/portal`).",
+    ],
+    relatedPrompts: [
+      { label: "This month's payroll summary", prompt: "Give me a summary of this month's payroll" },
+      { label: "Unpaid payroll liability", prompt: "How much are we owing in unpaid payroll?" },
+    ],
+  },
+
+  {
+    id: "guide_hr_self_service_finance",
+    moduleId: "employee_self_service",
+    title: "How to View Payslips & Submit Reimbursements or Loan Requests (My Staff Portal)",
+    route: "/admin/hr/portal",
+    routeLabel: "My Staff Portal",
+    keywords: [
+      "my payslip",
+      "download payslip",
+      "submit reimbursement",
+      "reimbursement claim",
+      "apply for loan",
+      "salary advance",
+      "my staff portal",
+      "self service",
+    ],
+    questionPatterns: [
+      /(?:how|where)\s+(?:do\s+i|can\s+i|to)\s+(?:view|download|get|find)\s+(?:my\s+)?(?:payslip|payslips|salary|compensation)/i,
+      /(?:how|where)\s+(?:do\s+i|can\s+i|to)\s+(?:submit|apply|request)\s+(?:a\s+)?(?:reimbursement|staff\s+loan|salary\s+advance)/i,
+    ],
+    summary:
+      "Every authenticated ABLEBIZ staff member can view their own compensation, download A4 PDF payslips, submit reimbursement claims, and apply for staff loans or salary advances inside **My Staff Portal** (`/admin/hr/portal`).",
+    prerequisites: [
+      "Active, provisioned ABLEBIZ Suite staff account (available to all 8 canonical roles).",
+    ],
+    steps: [
+      "Open **OVERVIEW → My Self-Service Portal** (`/admin/hr/portal`) or switch to **My Staff Portal** inside the HR Workspace header.",
+      "Under **My Pay & Finance**, select **My Pay & Payslips** to view your active compensation and click **Download PDF** on any issued payslip.",
+      "Select **My Benefits & Claims** and click **Submit Reimbursement Claim** to log an out-of-pocket expense with receipt reference for management review.",
+      "Select **My Loans & Deductions** to apply for a staff loan or salary advance, inspect your remaining loan balance and repayment history, or cancel a pending request.",
+    ],
+    requiredFieldsAndValidation: [
+      "PostgreSQL RLS restricts every self-service query strictly to your own `staff_id`.",
+      "Employees cannot approve their own loan or reimbursement applications.",
+    ],
+    postSubmissionBehavior: [
+      "Pending claims and loan applications enter the HR/Management review queue and update automatically once approved and disbursed by Finance.",
+    ],
+    roleAndApprovalRules: [
+      "**Self-Service Access:** All 8 canonical roles (own records only).",
+      "**Decision & Disbursement:** Management approves; Finance confirms disbursement.",
+    ],
+    troubleshootingMissingOrFailed: [
+      "If no payslips appear yet, your payroll run for that month has not yet been approved by the Managing Director.",
+    ],
+    relatedPrompts: [
+      { label: "Show my payslips", prompt: "Show my payslips and compensation summary" },
+      { label: "Check my loan balance", prompt: "What is my loan balance?" },
+    ],
+  },
 ];
 
 /**
